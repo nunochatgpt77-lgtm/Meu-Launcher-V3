@@ -1,0 +1,792 @@
+name: Build APK
+on:
+ workflow_dispatch:
+ push:
+  branches: [main, master]
+permissions:
+ contents: write
+jobs:
+ build:
+  runs-on: ubuntu-latest
+  steps:
+  - uses: actions/checkout@v4
+  - name: Criar projeto
+    run: |
+     cat > settings.gradle <<'__FIM__'
+     pluginManagement {
+     repositories {
+     google()
+     mavenCentral()
+     gradlePluginPortal()
+     }
+     }
+     dependencyResolutionManagement {
+     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+     repositories {
+     google()
+     mavenCentral()
+     }
+     }
+     rootProject.name = "MeuLauncher"
+     include ':app'
+     __FIM__
+     cat > build.gradle <<'__FIM__'
+     plugins {
+     id 'com.android.application' version '8.5.2' apply false
+     }
+     __FIM__
+     cat > gradle.properties <<'__FIM__'
+     org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
+     android.useAndroidX=false
+     android.nonTransitiveRClass=true
+     __FIM__
+     mkdir -p app
+     cat > app/build.gradle <<'__FIM__'
+     plugins {
+     id 'com.android.application'
+     }
+     android {
+     namespace 'pt.nuno.launcher'
+     compileSdk 34
+     defaultConfig {
+     applicationId "pt.nuno.launcher"
+     minSdk 26
+     targetSdk 34
+     versionCode 1
+     versionName "1.0"
+     }
+     buildTypes {
+     release {
+     minifyEnabled false
+     }
+     }
+     compileOptions {
+     sourceCompatibility JavaVersion.VERSION_17
+     targetCompatibility JavaVersion.VERSION_17
+     }
+     }
+     __FIM__
+     mkdir -p app/src/main
+     cat > app/src/main/AndroidManifest.xml <<'__FIM__'
+     <?xml version="1.0" encoding="utf-8"?>
+     <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+     <uses-permission android:name="android.permission.INTERNET" />
+     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+     <application
+     android:label="Meu Launcher"
+     android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+     android:hardwareAccelerated="true"
+     android:usesCleartextTraffic="false">
+     <activity
+     android:name=".MainActivity"
+     android:exported="true"
+     android:launchMode="singleTask"
+     android:stateNotNeeded="true"
+     android:screenOrientation="sensorLandscape"
+     android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode">
+     <intent-filter>
+     <action android:name="android.intent.action.MAIN" />
+     <category android:name="android.intent.category.HOME" />
+     <category android:name="android.intent.category.DEFAULT" />
+     <category android:name="android.intent.category.LAUNCHER" />
+     </intent-filter>
+     </activity>
+     </application>
+     </manifest>
+     __FIM__
+     mkdir -p app/src/main/java/pt/nuno/launcher
+     cat > app/src/main/java/pt/nuno/launcher/MainActivity.java <<'__FIM__'
+     package pt.nuno.launcher;
+     import android.app.Activity;
+     import android.content.Intent;
+     import android.content.pm.ApplicationInfo;
+     import android.content.pm.PackageManager;
+     import android.content.pm.ResolveInfo;
+     import android.graphics.Bitmap;
+     import android.graphics.Canvas;
+     import android.graphics.drawable.Drawable;
+     import android.net.Uri;
+     import android.os.Bundle;
+     import android.provider.Settings;
+     import android.util.Base64;
+     import android.view.View;
+     import android.webkit.JavascriptInterface;
+     import android.webkit.WebSettings;
+     import android.webkit.WebView;
+     import android.webkit.WebViewClient;
+     import org.json.JSONArray;
+     import org.json.JSONObject;
+     import java.io.ByteArrayOutputStream;
+     import java.util.HashMap;
+     import java.util.List;
+     import java.util.Map;
+     public class MainActivity extends Activity {
+     private WebView web;
+     private final Map<String, String> iconCache = new HashMap<>();
+     @Override
+     protected void onCreate(Bundle savedInstanceState) {
+     super.onCreate(savedInstanceState);
+     web = new WebView(this);
+     web.setBackgroundColor(0xFF050A22);
+     setContentView(web);
+     WebSettings s = web.getSettings();
+     s.setJavaScriptEnabled(true);
+     s.setDomStorageEnabled(true);
+     s.setAllowFileAccess(true);
+     web.setWebViewClient(new WebViewClient());
+     web.addJavascriptInterface(new Bridge(), "Android");
+     web.loadUrl("file:///android_asset/index.html");
+     hideBars();
+     }
+     private void hideBars() {
+     getWindow().getDecorView().setSystemUiVisibility(
+     View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+     | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+     | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+     | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+     | View.SYSTEM_UI_FLAG_FULLSCREEN
+     | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+     }
+     @Override
+     protected void onNewIntent(Intent intent) {
+     super.onNewIntent(intent);
+     // Carregar no botão Início volta ao ecrã principal do launcher
+     if (intent != null && intent.hasCategory(Intent.CATEGORY_HOME)) {
+     web.evaluateJavascript("window.goHome && goHome()", null);
+     }
+     }
+     @Override
+     protected void onResume() {
+     super.onResume();
+     hideBars();
+     web.evaluateJavascript("window.refreshApps && refreshApps()", null);
+     }
+     @Override
+     public void onWindowFocusChanged(boolean hasFocus) {
+     super.onWindowFocusChanged(hasFocus);
+     if (hasFocus) hideBars();
+     }
+     @Override
+     public void onBackPressed() {
+     // Um launcher não deve fechar com o botão Voltar
+     web.evaluateJavascript("window.onBack && onBack()", null);
+     }
+     private class Bridge {
+     @JavascriptInterface
+     public String getApps() {
+     try {
+     PackageManager pm = getPackageManager();
+     Intent main = new Intent(Intent.ACTION_MAIN);
+     main.addCategory(Intent.CATEGORY_LAUNCHER);
+     List<ResolveInfo> list = pm.queryIntentActivities(main, 0);
+     JSONArray out = new JSONArray();
+     for (ResolveInfo ri : list) {
+     String pkg = ri.activityInfo.packageName;
+     if (pkg.equals(getPackageName())) continue;
+     JSONObject o = new JSONObject();
+     o.put("n", ri.loadLabel(pm).toString());
+     o.put("p", pkg);
+     ApplicationInfo ai = ri.activityInfo.applicationInfo;
+     boolean game = ai.category == ApplicationInfo.CATEGORY_GAME
+     || (ai.flags & ApplicationInfo.FLAG_IS_GAME) != 0;
+     o.put("g", game);
+     out.put(o);
+     }
+     return out.toString();
+     } catch (Exception e) {
+     return "[]";
+     }
+     }
+     @JavascriptInterface
+     public String getIcon(String pkg) {
+     String cached = iconCache.get(pkg);
+     if (cached != null) return cached;
+     try {
+     Drawable d = getPackageManager().getApplicationIcon(pkg);
+     int size = 120;
+     Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+     Canvas c = new Canvas(bmp);
+     d.setBounds(0, 0, size, size);
+     d.draw(c);
+     ByteArrayOutputStream bos = new ByteArrayOutputStream();
+     bmp.compress(Bitmap.CompressFormat.PNG, 100, bos);
+     String uri = "data:image/png;base64,"
+     + Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP);
+     iconCache.put(pkg, uri);
+     return uri;
+     } catch (Exception e) {
+     return "";
+     }
+     }
+     @JavascriptInterface
+     public boolean launch(String pkg) {
+     try {
+     Intent i = getPackageManager().getLaunchIntentForPackage(pkg);
+     if (i == null) return false;
+     i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+     startActivity(i);
+     return true;
+     } catch (Exception e) {
+     return false;
+     }
+     }
+     @JavascriptInterface
+     public void openUrl(String url) {
+     try {
+     Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+     i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+     startActivity(i);
+     } catch (Exception ignored) {
+     }
+     }
+     @JavascriptInterface
+     public void openSettings() {
+     try {
+     Intent i = new Intent(Settings.ACTION_SETTINGS);
+     i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+     startActivity(i);
+     } catch (Exception ignored) {
+     }
+     }
+     @JavascriptInterface
+     public void appInfo(String pkg) {
+     try {
+     Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+     Uri.parse("package:" + pkg));
+     i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+     startActivity(i);
+     } catch (Exception ignored) {
+     }
+     }
+     @JavascriptInterface
+     public void openHomeSettings() {
+     try {
+     Intent i = new Intent(Settings.ACTION_HOME_SETTINGS);
+     i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+     startActivity(i);
+     } catch (Exception ignored) {
+     }
+     }
+     }
+     }
+     __FIM__
+     mkdir -p app/src/main/assets
+     cat > app/src/main/assets/index.html <<'__FIM__'
+     <!doctype html>
+     <html lang="pt">
+     <head>
+     <meta charset="utf-8">
+     <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+     <title>Meu Launcher</title>
+     <style>
+     :root{--bg:#050a22;--line:rgba(110,150,255,.26);--text:#eef3ff;--mute:#9db0e8;--accent:#2f7bff;--glow:#4aa3ff;--tile:rgba(14,28,84,.88)}
+     *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
+     html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);font-family:system-ui,Roboto,"Segoe UI",sans-serif}
+     body{background:radial-gradient(900px 520px at 85% 105%,rgba(30,110,255,.38),transparent 70%),radial-gradient(800px 480px at 8% -10%,rgba(70,50,210,.38),transparent 70%),linear-gradient(165deg,#08133f,#040818 75%)}
+     .planet{position:fixed;right:-16vw;bottom:-40vw;width:72vw;height:72vw;border-radius:50%;background:radial-gradient(circle at 40% 28%,rgba(100,180,255,.3),rgba(20,60,160,.18) 45%,transparent 70%);pointer-events:none}
+     #app{position:relative;display:grid;grid-template-columns:clamp(200px,20vw,260px) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);height:100%}
+     header{grid-column:1/3;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 28px 8px 22px}
+     .brand{display:flex;align-items:center;gap:14px}
+     .brand svg{width:54px;height:54px;color:var(--glow);filter:drop-shadow(0 0 10px var(--glow))}
+     .brand b{display:block;font-size:30px;font-weight:700}
+     .brand b span{color:var(--glow)}
+     .brand small{color:var(--mute);font-size:15px}
+     .hud{display:flex;align-items:center;gap:20px}
+     .sep{width:1px;height:48px;background:var(--line)}
+     #clock{font-size:46px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:1px}
+     #date{font-size:19px;white-space:nowrap}
+     .wx{display:flex;align-items:center;gap:10px}
+     .wx svg{width:46px;height:46px}
+     .wx b{font-size:30px;display:block;line-height:1}
+     .wx small{color:var(--mute);font-size:14px;display:block;margin-top:3px}
+     .wx i{font-style:normal;color:var(--mute);font-size:13px;display:block}
+     .ib{background:none;border:0;color:var(--text);width:40px;height:40px;display:grid;place-items:center}
+     .ib svg{width:28px;height:28px}
+     .ib img{width:36px;height:36px;object-fit:contain}
+     nav{padding:6px 12px 16px 16px;overflow-y:auto;scrollbar-width:none}
+     .nv{display:flex;align-items:center;gap:14px;width:100%;padding:11px 14px;border-radius:12px;border:1px solid transparent;background:none;color:var(--text);font:600 17px system-ui,Roboto,sans-serif;text-align:left;margin-bottom:4px}
+     .nv>svg{width:26px;height:26px;flex:none}
+     .nv .ch{margin-left:auto;width:18px;height:18px;transition:transform .2s}
+     .nv.on{background:linear-gradient(90deg,#1f5cff,#2c7bff);border-color:#6aa0ff;box-shadow:0 0 18px rgba(47,123,255,.55)}
+     .grp.open>.nv .ch{transform:rotate(180deg)}
+     .grp.open>.nv:not(.on){background:rgba(80,50,210,.35);border-color:#7a5cff}
+     .sub{display:none;padding:4px 0 8px 8px}
+     .grp.open .sub{display:block}
+     .sub .nv{font-weight:500;font-size:16px;padding:7px 10px;gap:12px}
+     .mini{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;background:var(--tile);font-weight:700;font-size:14px;flex:none;overflow:hidden}
+     .mini img{width:100%;height:100%;object-fit:cover}
+     main{overflow-y:auto;padding:6px 28px 28px 20px;scrollbar-width:none}
+     h2{display:flex;align-items:center;gap:12px;font-size:25px;margin:18px 0 12px}
+     h2 svg{width:30px;height:30px}
+     .row{display:flex;gap:18px;overflow-x:auto;padding:8px 6px 14px;scrollbar-width:none}
+     .grid{display:flex;flex-wrap:wrap;gap:20px;padding:8px 6px}
+     .tile{flex:none;width:clamp(92px,9.5vw,124px);text-align:center;outline:none;position:relative}
+     .ic{aspect-ratio:1;border-radius:22px;background:var(--tile);border:1px solid var(--line);display:grid;place-items:center;overflow:hidden;font-size:42px;font-weight:700;box-shadow:0 8px 22px rgba(0,0,0,.35);transition:transform .15s,box-shadow .15s}
+     .ic img{width:78%;height:78%;object-fit:contain}
+     .tile:active .ic,.tile:focus .ic{transform:scale(1.07);box-shadow:0 0 0 2px var(--glow),0 0 24px rgba(74,163,255,.65)}
+     .tile span{display:block;margin-top:8px;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+     .tile em{position:absolute;top:6px;right:6px;font-style:normal;font-size:10px;background:rgba(0,0,0,.55);padding:2px 6px;border-radius:99px;color:var(--mute)}
+     .tile .st{position:absolute;top:6px;left:6px;width:22px;height:22px;color:#ffd24a;fill:#ffd24a;filter:drop-shadow(0 1px 3px #000)}
+     .add .ic{font-size:52px;font-weight:300;color:var(--mute)}
+     .hint{color:var(--mute);font-size:15px;padding:4px 6px 10px;line-height:1.4}
+     .btn{display:block;width:min(520px,100%);text-align:left;margin:0 0 12px 6px;padding:16px 18px;border-radius:14px;border:1px solid var(--line);background:var(--tile);color:var(--text);font:600 18px system-ui,Roboto,sans-serif}
+     .btn small{display:block;font-weight:400;color:var(--mute);font-size:14px;margin-top:4px}
+     .btn:active,.btn:focus{border-color:var(--glow);outline:none}
+     #toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#0e1d5a;border:1px solid var(--line);padding:10px 20px;border-radius:999px;opacity:0;transition:opacity .2s;pointer-events:none;font-size:15px;z-index:9}
+     #toast.on{opacity:1}
+     .poster{flex:none;width:clamp(140px,14vw,190px);position:relative;outline:none}
+     .pi{aspect-ratio:2/3;border-radius:16px;overflow:hidden;background:var(--tile);border:1px solid var(--line);box-shadow:0 8px 22px rgba(0,0,0,.4);position:relative;display:grid;place-items:center;font-size:40px;font-weight:700;transition:transform .15s,box-shadow .15s}
+     .pi img{width:100%;height:100%;object-fit:cover;display:block}
+     .pg{position:absolute;left:0;right:0;bottom:0;height:5px;background:rgba(255,255,255,.22)}
+     .pg i{display:block;height:100%;background:var(--accent)}
+     .poster:active .pi,.poster:focus .pi{transform:scale(1.04);box-shadow:0 0 0 2px var(--glow),0 0 24px rgba(74,163,255,.65)}
+     .poster b{display:block;margin-top:8px;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+     .poster small{display:block;color:var(--mute);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+     .addp .pi{font-size:56px;font-weight:300;color:var(--mute);border-style:dashed}
+     #modal{position:fixed;top:0;right:0;bottom:0;left:0;background:rgba(2,6,24,.8);display:none;align-items:center;justify-content:center;z-index:20;padding:20px}
+     #modal.on{display:flex}
+     .card{width:min(720px,100%);max-height:92%;overflow-y:auto;background:#0a1650;border:1px solid var(--line);border-radius:18px;padding:20px;scrollbar-width:none}
+     .card h3{font-size:22px;margin-bottom:12px}
+     .card input,.card select{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:#050d33;color:var(--text);font:16px system-ui,Roboto,sans-serif;margin-bottom:12px;-webkit-user-select:text;user-select:text}
+     .card .btn{width:100%;margin:0 0 10px;text-align:center}
+     .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+     .res{display:flex;gap:12px;align-items:center;padding:8px;border-radius:12px;margin-bottom:6px;border:1px solid transparent;background:rgba(255,255,255,.05)}
+     .res:active{border-color:var(--glow)}
+     .res img,.res .noimg{width:46px;height:69px;border-radius:8px;object-fit:cover;background:var(--tile);flex:none}
+     .res span{display:block;font-size:13px;color:var(--mute)}
+     .row2{display:flex;gap:12px;margin-top:6px}
+     .row2 .btn{margin:0;width:auto;flex:1}
+     .danger{border-color:#c44}
+     @media (max-width:900px){#clock{font-size:34px}.wx small,.wx i{display:none}.brand small{display:none}}
+     </style>
+     </head>
+     <body>
+     <div class="planet"></div>
+     <div id="app">
+     <header>
+     <div class="brand">
+     <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5 1.8 11.7h2.9V21h5.6v-6h3.4v6h5.6v-9.3h2.9z"/></svg>
+     <div><b>Meu <span>Launcher</span></b><small>Tudo num só lugar</small></div>
+     </div>
+     <div class="hud">
+     <div id="clock">--:--</div>
+     <div class="sep"></div>
+     <div id="date"></div>
+     <div class="sep"></div>
+     <div class="wx" id="wx"></div>
+     <div class="sep"></div>
+     <span id="wifi"></span>
+     <button class="ib" id="chrome" aria-label="Chrome" hidden></button>
+     <button class="ib" id="gear" aria-label="Definições"></button>
+     </div>
+     </header>
+     <nav id="nav"></nav>
+     <main id="main"></main>
+     </div>
+     <div id="toast"></div>
+     <div id="modal"><div class="card" id="mc"></div></div>
+     <script>
+     const A = window.Android;
+     const $ = s => document.querySelector(s);
+     const LS = {
+     get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } },
+     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+     };
+     const ICONS = {
+     home: '<path d="M3 11.5 12 4l9 7.5V21h-6v-6H9v6H3z"/>',
+     monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+     chip: '<rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/><text x="12" y="15.3" font-size="7" text-anchor="middle" fill="currentColor" stroke="none" font-weight="700">AI</text>',
+     grid: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>',
+     film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/>',
+     pad: '<path d="M7 8h10a4 4 0 0 1 4 4v2a3 3 0 0 1-5 2l-1-1H9l-1 1a3 3 0 0 1-5-2v-2a4 4 0 0 1 4-4z"/><path d="M8 11v3M6.5 12.5h3"/><circle cx="15.5" cy="12" r=".8"/><circle cx="17.5" cy="13.5" r=".8"/>',
+     star: '<path d="m12 3 2.7 5.6 6.1.8-4.5 4.3 1.1 6.1L12 17l-5.4 2.8 1.1-6.1L3.2 9.4l6.1-.8z"/>',
+     hist: '<path d="M4 12a8 8 0 1 0 3-6.2M4 4v4h4"/><path d="M12 8v4l3 2"/>',
+     gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/>',
+     chev: '<path d="m6 9 6 6 6-6"/>',
+     bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
+     wifi: '<path d="M2 9a15 15 0 0 1 20 0M5 12.5a10.5 10.5 0 0 1 14 0M8.5 16a5.5 5.5 0 0 1 7 0"/><circle cx="12" cy="19" r="1" fill="currentColor"/>'
+     };
+     const svg = (n, c) => `<svg class="${c || ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[n]}</svg>`;
+     // Apps que o launcher procura entre as instaladas (por nome). Se não existirem, abre o site.
+     const D = {
+     stream: [
+     { n: 'Netflix', m: /netflix/i, c: '#e50914', u: 'https://www.netflix.com' },
+     { n: 'Prime Video', m: /prime video/i, c: '#1399ff', u: 'https://www.primevideo.com' },
+     { n: 'Disney+', m: /disney/i, c: '#113ccf', u: 'https://www.disneyplus.com' },
+     { n: 'Max', m: /^(hbo )?max$/i, c: '#002be7', u: 'https://www.max.com' },
+     { n: 'Apple TV', m: /^apple tv/i, c: '#222', u: 'https://tv.apple.com' },
+     { n: 'YouTube', m: /^youtube$/i, c: '#e00', u: 'https://www.youtube.com' },
+     { n: 'SkyShowtime', m: /skyshowtime/i, c: '#5b2a8c', u: 'https://www.skyshowtime.com' }
+     ],
+     ai: [
+     { n: 'ChatGPT', m: /chatgpt/i, c: '#10a37f', u: 'https://chatgpt.com' },
+     { n: 'Gemini', m: /^gemini$/i, c: '#3b6fe0', u: 'https://gemini.google.com' },
+     { n: 'Copilot', m: /copilot/i, c: '#7a4bd6', u: 'https://copilot.microsoft.com' },
+     { n: 'Claude', m: /^claude$/i, c: '#d9774f', u: 'https://claude.ai' },
+     { n: 'Perplexity', m: /perplexity/i, c: '#1f8a8a', u: 'https://www.perplexity.ai' },
+     { n: 'Grok', m: /^grok$/i, c: '#333', u: 'https://grok.com' }
+     ],
+     shortcuts: [
+     { n: 'Chrome', m: /^(google )?chrome$/i, c: '#4285f4', u: 'https://www.google.com' },
+     { n: 'Play Store', m: /play store|loja play/i, c: '#0f9d58', u: 'https://play.google.com' }
+     ],
+     fav: [/play store/i, /^youtube$/i, /spotify/i, /deezer/i, /disney/i, /^meo/i, /^nos/i, /rtp play/i]
+     };
+     const MOCK = [
+     { n: 'Netflix', p: 'mock.netflix' }, { n: 'YouTube', p: 'mock.yt' }, { n: 'Spotify', p: 'mock.sp' },
+     { n: 'Jogo Exemplo', p: 'mock.game', g: true }, { n: 'Calculadora', p: 'mock.calc' }
+     ];
+     let apps = [], favs = null, recent = LS.get('recent', []), view = LS.get('view', 'home'), openG = { ia: true };
+     const find = re => apps.find(a => re.test(a.n));
+     const res = d => { const a = find(d.m); return a ? { n: a.n, p: a.p, c: d.c } : { n: d.n, u: d.u, c: d.c }; };
+     const byPkg = p => apps.find(a => a.p === p);
+     const toObj = a => ({ n: a.n, p: a.p });
+     function toast(t) {
+     const e = $('#toast'); e.textContent = t; e.classList.add('on');
+     clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 2200);
+     }
+     function open(o) {
+     if (o.go) { go(o.go); return; }
+     if (o.p) {
+     recent = [o.p].concat(recent.filter(x => x !== o.p)).slice(0, 12); LS.set('recent', recent);
+     if (A) { if (!A.launch(o.p)) toast('Não consegui abrir ' + o.n); }
+     else toast('Pré-visualização: abriria ' + o.n);
+     } else if (o.u) {
+     toast(o.n + ' não está instalada. A abrir o site…');
+     if (A) A.openUrl(o.u); else window.open(o.u, '_blank');
+     }
+     }
+     function appMenu(o) {
+     modal(m => {
+     const h = document.createElement('h3'); h.textContent = o.n; m.appendChild(h);
+     m.appendChild(mbtn('Informações da app', () => { closeModal(); if (A) A.appInfo(o.p); else toast('Só disponível no tablet'); }));
+     m.appendChild(mbtn(favs.includes(o.p) ? 'Tirar dos Favoritos' : 'Pôr nos Favoritos', () => { closeModal(); toggleFav(o); }));
+     m.appendChild(mbtn('Cancelar', closeModal));
+     });
+     }
+     function toggleFav(o) {
+     if (favs.includes(o.p)) { favs = favs.filter(x => x !== o.p); toast('Removida dos Favoritos'); }
+     else { favs.push(o.p); toast('Adicionada aos Favoritos'); }
+     LS.set('favs', favs); render();
+     }
+     function tile(o, showStar) {
+     const d = document.createElement('div');
+     d.className = 'tile'; d.tabIndex = 0;
+     const ic = document.createElement('div'); ic.className = 'ic';
+     if (o.p && A) { const im = document.createElement('img'); im.dataset.p = o.p; ic.appendChild(im); }
+     else { ic.textContent = o.n.charAt(0); if (o.c) ic.style.background = o.c; }
+     d.appendChild(ic);
+     if (!o.p && !o.go) { const w = document.createElement('em'); w.textContent = 'site'; d.appendChild(w); }
+     if (showStar && o.p && favs.includes(o.p)) d.insertAdjacentHTML('beforeend', svg('star', 'st'));
+     const s = document.createElement('span'); s.textContent = o.n; d.appendChild(s);
+     let t, long = false;
+     d.onpointerdown = () => { long = false; t = setTimeout(() => { if (o.p) { long = true; appMenu(o); } }, 650); };
+     const cl = () => clearTimeout(t);
+     d.onpointerup = cl; d.onpointerleave = cl; d.onpointercancel = cl;
+     d.oncontextmenu = e => e.preventDefault();
+     d.onclick = () => { if (!long) open(o); };
+     d.onkeydown = e => { if (e.key === 'Enter') open(o); };
+     return d;
+     }
+     function plus(label, fn, glyph) {
+     const d = document.createElement('div'); d.className = 'tile add'; d.tabIndex = 0;
+     d.innerHTML = `<div class="ic">${glyph || '+'}</div><span>${label}</span>`;
+     d.onclick = fn; d.onkeydown = e => { if (e.key === 'Enter') fn(); };
+     return d;
+     }
+     function sec(t, ic) { const h = document.createElement('h2'); h.innerHTML = (ic ? svg(ic) : '') + t; return h; }
+     function row(list, extra) { const r = document.createElement('div'); r.className = 'row'; list.forEach(o => r.appendChild(tile(o))); if (extra) r.appendChild(extra); return r; }
+     function grid(list, star) { const g = document.createElement('div'); g.className = 'grid'; list.forEach(o => g.appendChild(tile(o, star))); return g; }
+     function hint(t) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = t; return p; }
+     function btn(t, sm, fn) { const b = document.createElement('button'); b.className = 'btn'; b.innerHTML = t + '<small>' + sm + '</small>'; b.onclick = fn; return b; }
+     const IC = {};
+     function fillIcons() {
+     if (!A) return;
+     const q = [...document.querySelectorAll('img[data-p]:not([src])')];
+     (function step() {
+     q.splice(0, 6).forEach(im => {
+     const p = im.dataset.p;
+     if (!(p in IC)) { try { IC[p] = A.getIcon(p); } catch (e) { IC[p] = ''; } }
+     if (IC[p]) im.src = IC[p]; else im.replaceWith(document.createTextNode('?'));
+     });
+     if (q.length) setTimeout(step, 0);
+     })();
+     }
+     // Séries e filmes (Recentes), com capas do TMDB
+     let shows = LS.get('shows', []);
+     const saveShows = () => LS.set('shows', shows);
+     const tkey = () => LS.get('tmdb', '');
+     const showTxt = s => (s.s ? 'T' + s.s : '') + (s.e ? ' Ep.' + s.e : '');
+     function tmdb(p) {
+     const k = tkey(), long = k.length > 60;
+     return fetch('https://api.themoviedb.org/3/' + p + (long ? '' : '&api_key=' + encodeURIComponent(k)), long ? { headers: { Authorization: 'Bearer ' + k } } : undefined);
+     }
+     function closeModal() { $('#modal').classList.remove('on'); }
+     function modal(build) { const mc = $('#mc'); mc.innerHTML = ''; build(mc); $('#modal').classList.add('on'); }
+     $('#modal').onclick = e => { if (e.target.id === 'modal') closeModal(); };
+     function mbtn(t, fn, cls) { const b = document.createElement('button'); b.className = 'btn ' + (cls || ''); b.textContent = t; b.onclick = fn; return b; }
+     function lab(t) { const l = document.createElement('p'); l.className = 'hint'; l.textContent = t; return l; }
+     function playShow(s) {
+     shows = [s].concat(shows.filter(x => x !== s)); saveShows();
+     const d = D.stream.find(x => x.n === s.svc);
+     if (d) open(res(d)); else toast('Toca sem largar para escolher a app');
+     render();
+     }
+     function poster(s) {
+     const d = document.createElement('div'); d.className = 'poster'; d.tabIndex = 0;
+     const pi = document.createElement('div'); pi.className = 'pi';
+     if (s.img) {
+     const im = document.createElement('img'); im.alt = '';
+     im.onerror = () => { im.remove(); pi.textContent = s.t.charAt(0); };
+     im.src = 'https://image.tmdb.org/t/p/w342' + s.img; pi.appendChild(im);
+     } else pi.textContent = s.t.charAt(0);
+     if (s.pct) pi.insertAdjacentHTML('beforeend', '<div class="pg"><i style="width:' + s.pct + '%"></i></div>');
+     d.appendChild(pi);
+     const b = document.createElement('b'); b.textContent = s.t; d.appendChild(b);
+     const sm = document.createElement('small'); sm.textContent = [s.svc, showTxt(s)].filter(Boolean).join(' · ') || 'Toca sem largar para editar'; d.appendChild(sm);
+     let t, long = false;
+     d.onpointerdown = () => { long = false; t = setTimeout(() => { long = true; editShow(s, false); }, 650); };
+     const cl = () => clearTimeout(t);
+     d.onpointerup = cl; d.onpointerleave = cl; d.onpointercancel = cl;
+     d.oncontextmenu = e => e.preventDefault();
+     d.onclick = () => { if (!long) playShow(s); };
+     d.onkeydown = e => { if (e.key === 'Enter') playShow(s); };
+     return d;
+     }
+     function prow(list, wrap) {
+     const r = document.createElement('div'); r.className = wrap ? 'grid' : 'row';
+     list.forEach(s => r.appendChild(poster(s)));
+     const a = document.createElement('div'); a.className = 'poster addp'; a.tabIndex = 0;
+     a.innerHTML = '<div class="pi">+</div><b>Adicionar</b>';
+     a.onclick = addShow; a.onkeydown = e => { if (e.key === 'Enter') addShow(); };
+     r.appendChild(a);
+     return r;
+     }
+     function addShow() {
+     if (!tkey()) {
+     modal(m => {
+     m.innerHTML = '<h3>Falta a chave TMDB</h3><p class="hint">Vai a Definições e cola a tua chave TMDB para pesquisar séries e filmes.</p>';
+     m.appendChild(mbtn('Ir para Definições', () => { closeModal(); go('settings'); }));
+     m.appendChild(mbtn('Fechar', closeModal));
+     });
+     return;
+     }
+     modal(m => {
+     m.innerHTML = '<h3>Adicionar série ou filme</h3>';
+     const inp = document.createElement('input'); inp.placeholder = 'Escreve o nome…'; inp.type = 'search'; m.appendChild(inp);
+     const out = document.createElement('div'); m.appendChild(out);
+     let t; inp.oninput = () => { clearTimeout(t); t = setTimeout(() => searchShows(inp.value.trim(), out), 400); };
+     m.appendChild(mbtn('Fechar', closeModal));
+     setTimeout(() => inp.focus(), 80);
+     });
+     }
+     async function searchShows(q, out) {
+     if (q.length < 2) { out.innerHTML = ''; return; }
+     out.innerHTML = '<p class="hint">A procurar…</p>';
+     try {
+     const r = await tmdb('search/multi?language=pt-PT&query=' + encodeURIComponent(q));
+     const j = await r.json();
+     if (!r.ok || j.success === false) { out.innerHTML = '<p class="hint">Chave inválida. Confirma a chave em Definições.</p>'; return; }
+     const list = (j.results || []).filter(x => x.media_type === 'tv' || x.media_type === 'movie').slice(0, 8);
+     out.innerHTML = '';
+     if (!list.length) { out.innerHTML = '<p class="hint">Sem resultados.</p>'; return; }
+     list.forEach(x => {
+     const title = x.name || x.title, yr = (x.first_air_date || x.release_date || '').slice(0, 4), tv = x.media_type === 'tv';
+     const el = document.createElement('div'); el.className = 'res';
+     el.innerHTML = (x.poster_path ? '<img alt="" src="https://image.tmdb.org/t/p/w154' + x.poster_path + '">' : '<div class="noimg"></div>') + '<div><b></b><span></span></div>';
+     el.querySelector('b').textContent = title;
+     el.querySelector('span').textContent = (tv ? 'Série' : 'Filme') + (yr ? ' · ' + yr : '');
+     el.onclick = () => editShow({ t: title, img: x.poster_path || '', s: tv ? 1 : 0, e: tv ? 1 : 0, pct: 0, svc: '' }, true);
+     out.appendChild(el);
+     });
+     } catch (e) { out.innerHTML = '<p class="hint">Sem ligação à internet.</p>'; }
+     }
+     function editShow(s, isNew) {
+     modal(m => {
+     const h = document.createElement('h3'); h.textContent = (isNew ? 'Adicionar: ' : 'Editar: ') + s.t; m.appendChild(h);
+     const sel = document.createElement('select');
+     sel.innerHTML = '<option value="">Escolher app</option>' + D.stream.map(d => '<option>' + d.n + '</option>').join('');
+     sel.value = s.svc || '';
+     m.append(lab('Onde vês'), sel);
+     const mk = v => { const i = document.createElement('input'); i.type = 'number'; i.inputMode = 'numeric'; i.min = 0; i.value = v; return i; };
+     const s1 = mk(s.s), e1 = mk(s.e), p1 = mk(s.pct); p1.max = 100;
+     const g = document.createElement('div'); g.className = 'two';
+     const c1 = document.createElement('div'); c1.append(lab('Temporada'), s1);
+     const c2 = document.createElement('div'); c2.append(lab('Episódio'), e1);
+     g.append(c1, c2);
+     m.append(g, lab('Progresso do episódio (%)'), p1);
+     const r = document.createElement('div'); r.className = 'row2';
+     r.appendChild(mbtn('Guardar', () => {
+     s.svc = sel.value; s.s = +s1.value || 0; s.e = +e1.value || 0; s.pct = Math.max(0, Math.min(100, +p1.value || 0));
+     if (isNew) shows.unshift(s);
+     saveShows(); closeModal(); render(); toast('Guardado');
+     }));
+     if (!isNew) r.appendChild(mbtn('Remover', () => { shows = shows.filter(x => x !== s); saveShows(); closeModal(); render(); }, 'danger'));
+     r.appendChild(mbtn('Cancelar', closeModal));
+     m.appendChild(r);
+     });
+     }
+     function tmdbKeyModal() {
+     modal(m => {
+     m.innerHTML = '<h3>Chave TMDB</h3><p class="hint">Cria uma conta gratuita em themoviedb.org, abre Definições → API e copia a chave (API Key ou Token de Leitura).</p>';
+     const i = document.createElement('input'); i.placeholder = 'Cola aqui a chave'; i.value = tkey(); m.appendChild(i);
+     m.appendChild(mbtn('Guardar', () => { LS.set('tmdb', i.value.trim()); closeModal(); render(); toast('Chave guardada'); }));
+     m.appendChild(mbtn('Cancelar', closeModal));
+     });
+     }
+     window.onBack = () => { if ($('#modal').classList.contains('on')) closeModal(); else go('home'); };
+     const NAV = [
+     { id: 'home', t: 'Início', i: 'home' },
+     { id: 'stream', t: 'Streaming', i: 'monitor', sub: () => D.stream.map(res) },
+     { id: 'ia', t: 'IA', i: 'chip', sub: () => D.ai.map(res).concat([{ n: 'Outras IA', go: 'ia' }]) },
+     { id: 'shortcuts', t: 'Atalhos', i: 'bolt' },
+     { id: 'apps', t: 'Aplicações', i: 'grid' },
+     { id: 'movies', t: 'Filmes e Séries', i: 'film' },
+     { id: 'games', t: 'Jogos', i: 'pad' },
+     { id: 'favs', t: 'Favoritos', i: 'star' },
+     { id: 'recent', t: 'Recentes', i: 'hist' },
+     { id: 'settings', t: 'Definições', i: 'gear' }
+     ];
+     function go(id) { view = id; LS.set('view', id); $('#main').scrollTop = 0; render(); }
+     function renderNav() {
+     const n = $('#nav'); n.innerHTML = '';
+     NAV.forEach(it => {
+     const w = document.createElement('div'); w.className = 'grp' + (openG[it.id] ? ' open' : '');
+     const b = document.createElement('button'); b.className = 'nv' + (view === it.id ? ' on' : '');
+     b.innerHTML = svg(it.i) + '<span>' + it.t + '</span>' + (it.sub ? svg('chev', 'ch') : '');
+     b.onclick = () => { if (it.sub) openG[it.id] = !openG[it.id]; go(it.id); };
+     w.appendChild(b);
+     if (it.sub) {
+     const s = document.createElement('div'); s.className = 'sub';
+     it.sub().forEach(o => {
+     const sb = document.createElement('button'); sb.className = 'nv';
+     const mini = document.createElement('div'); mini.className = 'mini';
+     if (o.p && A) { const im = document.createElement('img'); im.dataset.p = o.p; mini.appendChild(im); }
+     else { mini.textContent = o.go ? '+' : o.n.charAt(0); if (o.c) mini.style.background = o.c; }
+     sb.appendChild(mini);
+     const sp = document.createElement('span'); sp.textContent = o.n; sb.appendChild(sp);
+     sb.onclick = () => open(o);
+     s.appendChild(sb);
+     });
+     w.appendChild(s);
+     }
+     n.appendChild(w);
+     });
+     }
+     function render() {
+     const m = $('#main'), st = m.scrollTop; m.innerHTML = '';
+     const S = D.stream.map(res), AI = D.ai.map(res);
+     const FV = favs.map(byPkg).filter(Boolean).map(toObj);
+     const RC = recent.map(byPkg).filter(Boolean).map(toObj);
+     const allApps = apps.map(toObj);
+     if (view === 'home') {
+     m.append(sec('Streaming', 'monitor'), row(S, plus('Todas as Apps', () => go('apps'), '⋮⋮')));
+     m.append(sec('Recentes', 'hist'), prow(shows));
+     m.append(sec('IA', 'chip'), row(AI));
+     m.append(sec('As Minhas Apps', 'star'), row(FV, plus('Adicionar', () => go('apps'))));
+     } else if (view === 'shortcuts') {
+     m.append(sec('Atalhos', 'bolt'), hint('Mantém o dedo numa app para ver as informações.'), grid(D.shortcuts.map(res)));
+     } else if (view === 'stream') { m.append(sec('Streaming', 'monitor'), grid(S));
+     } else if (view === 'ia') { m.append(sec('IA', 'chip'), grid(AI));
+     } else if (view === 'apps') {
+     m.append(sec('Aplicações', 'grid'), hint('Mantém o dedo numa app para ver as informações ou pôr nos Favoritos (estrela).'), grid(allApps, true));
+     } else if (view === 'movies') {
+     m.append(sec('Filmes e Séries', 'film'), grid(S));
+     m.append(btn('Onde ver um título', 'Abre o JustWatch no browser', () => open({ n: 'JustWatch', u: 'https://www.justwatch.com/pt' })));
+     } else if (view === 'games') {
+     const G = apps.filter(a => a.g).map(toObj);
+     m.append(sec('Jogos', 'pad'), G.length ? grid(G) : hint('Não encontrei jogos instalados.'));
+     } else if (view === 'favs') {
+     m.append(sec('Favoritos', 'star'), FV.length ? grid(FV, true) : hint('Ainda não tens favoritos. Em Aplicações, mantém o dedo numa app para a adicionar.'));
+     } else if (view === 'recent') {
+     m.append(sec('Recentes', 'hist'), prow(shows, true));
+     m.append(sec('Apps abertas recentemente', 'hist'), RC.length ? grid(RC) : hint('Ainda não abriste nenhuma app a partir do launcher.'));
+     } else if (view === 'settings') {
+     m.append(sec('Definições', 'gear'));
+     m.append(btn('Definições do Android', 'Wi-Fi, ecrã, som, aplicações…', () => A ? A.openSettings() : toast('Só disponível no tablet')));
+     m.append(btn('Launcher predefinido', 'Escolher qual o ecrã inicial do tablet', () => A ? A.openHomeSettings() : toast('Só disponível no tablet')));
+     m.append(btn('Chave TMDB', tkey() ? 'Guardada. Toca para alterar' : 'Necessária para as capas das séries', tmdbKeyModal));
+     m.append(hint('Versão 4 do launcher (com Atalhos e Recentes)'));
+     m.append(btn('Repor favoritos', 'Volta à seleção inicial de apps', () => { favs = D.fav.map(find).filter(Boolean).map(a => a.p); LS.set('favs', favs); toast('Favoritos repostos'); render(); }));
+     }
+     renderNav(); fillIcons(); m.scrollTop = st;
+     }
+     function loadApps() {
+     try { apps = A ? JSON.parse(A.getApps()) : MOCK; } catch (e) { apps = MOCK; }
+     apps.sort((a, b) => a.n.localeCompare(b.n, 'pt'));
+     favs = LS.get('favs', null);
+     if (!favs) { favs = D.fav.map(find).filter(Boolean).map(a => a.p); LS.set('favs', favs); }
+     // Chrome entra uma vez nos Favoritos (se o tirares, não volta)
+     const ch = find(/^(google )?chrome$/i);
+     if (ch && !LS.get('chromeFav', false)) {
+     LS.set('chromeFav', true);
+     if (!favs.includes(ch.p)) { favs.unshift(ch.p); LS.set('favs', favs); }
+     }
+     const cb = $('#chrome');
+     if (ch) { cb.hidden = false; cb.onclick = () => open({ n: ch.n, p: ch.p }); cb.innerHTML = A ? '<img data-p="' + ch.p + '" alt="Chrome">' : 'C'; }
+     else cb.hidden = true;
+     render();
+     }
+     window.refreshApps = loadApps;
+     window.goHome = () => go('home');
+     // Relógio e data
+     const DS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+     const MS = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+     function tick() {
+     const d = new Date();
+     $('#clock').textContent = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+     $('#date').textContent = DS[d.getDay()] + ', ' + d.getDate() + ' ' + MS[d.getMonth()] + ' ' + d.getFullYear();
+     }
+     // Meteorologia de Castro Marim (Open-Meteo)
+     function wxIcon(c) {
+     const sun = '<circle cx="12" cy="12" r="4.5" fill="#ffc83d"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2 2M16.7 16.7l2 2M5.3 18.7l2-2M16.7 7.3l2-2" stroke="#ffc83d" stroke-width="1.8" stroke-linecap="round"/>';
+     const cloud = '<path d="M7 19a4 4 0 0 1-.6-7.95A6 6 0 0 1 18 12.5a3.3 3.3 0 0 1-.4 6.5z" fill="#e8eefc"/>';
+     let inner;
+     if (c <= 1) inner = sun;
+     else if (c === 2) inner = '<g transform="translate(-3 -3) scale(.8)">' + sun + '</g>' + '<g transform="translate(3 3) scale(.85)">' + cloud + '</g>';
+     else if ((c >= 51 && c <= 67) || (c >= 80 && c <= 82)) inner = cloud + '<path d="M9 21l1-2M13 21l1-2M17 21l1-2" stroke="#4aa3ff" stroke-width="1.8" stroke-linecap="round"/>';
+     else if (c >= 95) inner = cloud + '<path d="m13 14-3 4h3l-1 4 4-5h-3z" fill="#ffd24a"/>';
+     else inner = cloud;
+     return '<svg viewBox="0 0 24 24">' + inner + '</svg>';
+     }
+     function showWx(w) {
+     $('#wx').innerHTML = wxIcon(w.c) + '<div><b>' + w.t + '°C</b><small>Castro Marim</small><i>mín ' + w.mn + '° · máx ' + w.mx + '°</i></div>';
+     }
+     async function wx() {
+     const cached = LS.get('wx', null); if (cached) showWx(cached);
+     try {
+     const r = await fetch('https://api.open-meteo.com/v1/forecast?latitude=37.22&longitude=-7.44&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&timezone=Europe%2FLisbon&forecast_days=1');
+     const j = await r.json();
+     const w = { t: Math.round(j.current.temperature_2m), c: j.current.weather_code, mn: Math.round(j.daily.temperature_2m_min[0]), mx: Math.round(j.daily.temperature_2m_max[0]) };
+     LS.set('wx', w); showWx(w);
+     } catch (e) {}
+     }
+     $('#wifi').innerHTML = svg('wifi');
+     $('#wifi svg').style.cssText = 'width:30px;height:30px';
+     const netUpd = () => { $('#wifi').style.opacity = navigator.onLine ? 1 : .35; };
+     addEventListener('online', netUpd); addEventListener('offline', netUpd); netUpd();
+     $('#gear').innerHTML = svg('gear');
+     $('#gear').onclick = () => go('settings');
+     tick(); setInterval(tick, 1000);
+     wx(); setInterval(wx, 15 * 60 * 1000);
+     loadApps();
+     </script>
+     </body>
+     </html>
+     __FIM__
+  - uses: actions/setup-java@v4
+    with:
+     distribution: temurin
+     java-version: 17
+  - uses: gradle/actions/setup-gradle@v4
+    with:
+     gradle-version: 8.9
+  - name: Compilar APK
+    run: gradle assembleDebug --no-daemon
+  - name: Publicar APK
+    uses: softprops/action-gh-release@v2
+    with:
+     tag_name: v${{ github.run_number }}
+     name: Meu Launcher v${{ github.run_number }}
+     files: app/build/outputs/apk/debug/app-debug.apk
