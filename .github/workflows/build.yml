@@ -335,6 +335,8 @@ jobs:
      .btn:active,.btn:focus{border-color:var(--glow);outline:none}
      #toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#0e1d5a;border:1px solid var(--line);padding:10px 20px;border-radius:999px;opacity:0;transition:opacity .2s;pointer-events:none;font-size:15px;z-index:9}
      #toast.on{opacity:1}
+     .tile,.poster,.ib{touch-action:manipulation;-webkit-touch-callout:none}
+     .ic img,.pi img,.mini img,.ib img{pointer-events:none;-webkit-user-drag:none}
      .poster{flex:none;width:clamp(140px,14vw,190px);position:relative;outline:none}
      .pi{aspect-ratio:2/3;border-radius:16px;overflow:hidden;background:var(--tile);border:1px solid var(--line);box-shadow:0 8px 22px rgba(0,0,0,.4);position:relative;display:grid;place-items:center;font-size:40px;font-weight:700;transition:transform .15s,box-shadow .15s}
      .pi img{width:100%;height:100%;object-fit:cover;display:block}
@@ -470,6 +472,19 @@ jobs:
      else { favs.push(o.p); toast('Adicionada aos Favoritos'); }
      LS.set('favs', favs); render();
      }
+     // Toque longo que funciona no Android: usa o evento contextmenu e um temporizador.
+     // Não cancela quando o sistema envia pointercancel; só cancela se o dedo se mexer (scroll).
+     function longPress(d, onLong, onTap) {
+     let t, sx = 0, sy = 0, fired = false;
+     const cancel = () => clearTimeout(t);
+     const fire = () => { if (fired) return; fired = true; cancel(); onLong(); };
+     d.onpointerdown = e => { fired = false; sx = e.clientX; sy = e.clientY; cancel(); t = setTimeout(fire, 550); };
+     d.onpointermove = e => { if (Math.abs(e.clientX - sx) > 12 || Math.abs(e.clientY - sy) > 12) cancel(); };
+     d.onpointerup = cancel; d.onpointerleave = cancel;
+     d.oncontextmenu = e => { e.preventDefault(); fire(); };
+     d.ondragstart = e => e.preventDefault();
+     d.onclick = () => { if (fired) { fired = false; return; } onTap(); };
+     }
      function tile(o, showStar) {
      const d = document.createElement('div');
      d.className = 'tile'; d.tabIndex = 0;
@@ -480,12 +495,7 @@ jobs:
      if (!o.p && !o.go) { const w = document.createElement('em'); w.textContent = 'site'; d.appendChild(w); }
      if (showStar && o.p && favs.includes(o.p)) d.insertAdjacentHTML('beforeend', svg('star', 'st'));
      const s = document.createElement('span'); s.textContent = o.n; d.appendChild(s);
-     let t, long = false;
-     d.onpointerdown = () => { long = false; t = setTimeout(() => { if (o.p) { long = true; appMenu(o); } }, 650); };
-     const cl = () => clearTimeout(t);
-     d.onpointerup = cl; d.onpointerleave = cl; d.onpointercancel = cl;
-     d.oncontextmenu = e => e.preventDefault();
-     d.onclick = () => { if (!long) open(o); };
+     longPress(d, () => { if (o.p) appMenu(o); }, () => open(o));
      d.onkeydown = e => { if (e.key === 'Enter') open(o); };
      return d;
      }
@@ -545,12 +555,7 @@ jobs:
      d.appendChild(pi);
      const b = document.createElement('b'); b.textContent = s.t; d.appendChild(b);
      const sm = document.createElement('small'); sm.textContent = [s.svc, showTxt(s)].filter(Boolean).join(' · ') || 'Toca sem largar para editar'; d.appendChild(sm);
-     let t, long = false;
-     d.onpointerdown = () => { long = false; t = setTimeout(() => { long = true; editShow(s, false); }, 650); };
-     const cl = () => clearTimeout(t);
-     d.onpointerup = cl; d.onpointerleave = cl; d.onpointercancel = cl;
-     d.oncontextmenu = e => e.preventDefault();
-     d.onclick = () => { if (!long) playShow(s); };
+     longPress(d, () => editShow(s, false), () => playShow(s));
      d.onkeydown = e => { if (e.key === 'Enter') playShow(s); };
      return d;
      }
@@ -707,7 +712,7 @@ jobs:
      m.append(btn('Definições do Android', 'Wi-Fi, ecrã, som, aplicações…', () => A ? A.openSettings() : toast('Só disponível no tablet')));
      m.append(btn('Launcher predefinido', 'Escolher qual o ecrã inicial do tablet', () => A ? A.openHomeSettings() : toast('Só disponível no tablet')));
      m.append(btn('Chave TMDB', tkey() ? 'Guardada. Toca para alterar' : 'Necessária para as capas das séries', tmdbKeyModal));
-     m.append(hint('Versão 4 do launcher (com Atalhos e Recentes)'));
+     m.append(hint('Versão 5 do launcher (menu ao manter o dedo corrigido)'));
      m.append(btn('Repor favoritos', 'Volta à seleção inicial de apps', () => { favs = D.fav.map(find).filter(Boolean).map(a => a.p); LS.set('favs', favs); toast('Favoritos repostos'); render(); }));
      }
      renderNav(); fillIcons(); m.scrollTop = st;
@@ -724,7 +729,7 @@ jobs:
      if (!favs.includes(ch.p)) { favs.unshift(ch.p); LS.set('favs', favs); }
      }
      const cb = $('#chrome');
-     if (ch) { cb.hidden = false; cb.onclick = () => open({ n: ch.n, p: ch.p }); cb.innerHTML = A ? '<img data-p="' + ch.p + '" alt="Chrome">' : 'C'; }
+     if (ch) { cb.hidden = false; longPress(cb, () => appMenu({ n: ch.n, p: ch.p }), () => open({ n: ch.n, p: ch.p })); cb.innerHTML = A ? '<img data-p="' + ch.p + '" alt="Chrome">' : 'C'; }
      else cb.hidden = true;
      render();
      }
