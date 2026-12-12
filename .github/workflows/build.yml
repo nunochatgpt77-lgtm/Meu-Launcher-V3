@@ -73,7 +73,10 @@ jobs:
      <uses-permission android:name="android.permission.INTERNET" />
      <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
      <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+     <uses-feature android:name="android.software.leanback" android:required="false" />
      <application
+     android:banner="@android:drawable/sym_def_app_icon"
      android:label="Meu Launcher"
      android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
      android:hardwareAccelerated="true"
@@ -90,15 +93,30 @@ jobs:
      <category android:name="android.intent.category.HOME" />
      <category android:name="android.intent.category.DEFAULT" />
      <category android:name="android.intent.category.LAUNCHER" />
+     <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
      </intent-filter>
      </activity>
      </application>
      </manifest>
      __FIM__
+     if [ -f ic_launcher.png ]; then
+      mkdir -p app/src/main/res/drawable-nodpi
+      mv ic_launcher.png app/src/main/res/drawable-nodpi/ic_launcher.png
+      sed -i 's#@android:drawable/sym_def_app_icon#@drawable/ic_launcher#' app/src/main/AndroidManifest.xml
+      sed -i 's/android:label="Meu Launcher"/android:label="Meu Launcher" android:icon="@drawable\/ic_launcher"/' app/src/main/AndroidManifest.xml
+     fi
      mkdir -p app/src/main/java/pt/nuno/launcher
      cat > app/src/main/java/pt/nuno/launcher/MainActivity.java <<'__FIM__'
      package pt.nuno.launcher;
      import android.app.Activity;
+     import android.app.UiModeManager;
+     import android.content.Context;
+     import android.content.res.Configuration;
+     import android.view.KeyEvent;
+     import android.view.inputmethod.InputMethodManager;
+     import java.util.ArrayList;
+     import java.util.HashSet;
+     import java.util.Set;
      import android.content.Intent;
      import android.content.pm.ApplicationInfo;
      import android.content.pm.PackageManager;
@@ -124,12 +142,58 @@ jobs:
      public class MainActivity extends Activity {
      private WebView web;
      private final Map<String, String> iconCache = new HashMap<>();
+     private boolean okHeld = false;
+     private boolean okLong = false;
+     private boolean isTvDevice() {
+     UiModeManager um = (UiModeManager) getSystemService(Context.UI_MODE_SERVICE);
+     return um != null && um.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION;
+     }
+     private void js(String code) {
+     web.evaluateJavascript(code, null);
+     }
+     // Comando da TV: setas, OK (manter para menu) e Menu
+     @Override
+     public boolean dispatchKeyEvent(KeyEvent e) {
+     if (!isTvDevice()) return super.dispatchKeyEvent(e);
+     int k = e.getKeyCode();
+     boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+     String dir = k == KeyEvent.KEYCODE_DPAD_UP ? "up"
+     : k == KeyEvent.KEYCODE_DPAD_DOWN ? "down"
+     : k == KeyEvent.KEYCODE_DPAD_LEFT ? "left"
+     : k == KeyEvent.KEYCODE_DPAD_RIGHT ? "right" : null;
+     if (dir != null) {
+     if (down) js("window.tvKey && tvKey('" + dir + "')");
+     return true;
+     }
+     if (k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER
+     || k == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+     if (down) {
+     if (e.getRepeatCount() == 0) {
+     okHeld = true;
+     okLong = false;
+     } else if (okHeld && !okLong && e.getEventTime() - e.getDownTime() >= 500) {
+     okLong = true;
+     js("window.tvKey && tvKey('long')");
+     }
+     } else {
+     if (okHeld && !okLong) js("window.tvKey && tvKey('ok')");
+     okHeld = false;
+     }
+     return true;
+     }
+     if (k == KeyEvent.KEYCODE_MENU) {
+     if (down && e.getRepeatCount() == 0) js("window.tvKey && tvKey('long')");
+     return true;
+     }
+     return super.dispatchKeyEvent(e);
+     }
      @Override
      protected void onCreate(Bundle savedInstanceState) {
      super.onCreate(savedInstanceState);
      web = new WebView(this);
      web.setBackgroundColor(0xFF050A22);
      setContentView(web);
+     web.requestFocus();
      WebSettings s = web.getSettings();
      s.setJavaScriptEnabled(true);
      s.setDomStorageEnabled(true);
@@ -177,12 +241,20 @@ jobs:
      public String getApps() {
      try {
      PackageManager pm = getPackageManager();
+     List<ResolveInfo> list = new ArrayList<>();
+     if (isTvDevice()) {
+     Intent tv = new Intent(Intent.ACTION_MAIN);
+     tv.addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER);
+     list.addAll(pm.queryIntentActivities(tv, 0));
+     }
      Intent main = new Intent(Intent.ACTION_MAIN);
      main.addCategory(Intent.CATEGORY_LAUNCHER);
-     List<ResolveInfo> list = pm.queryIntentActivities(main, 0);
+     list.addAll(pm.queryIntentActivities(main, 0));
+     Set<String> seen = new HashSet<>();
      JSONArray out = new JSONArray();
      for (ResolveInfo ri : list) {
      String pkg = ri.activityInfo.packageName;
+     if (!seen.add(pkg)) continue;
      if (pkg.equals(getPackageName())) continue;
      JSONObject o = new JSONObject();
      o.put("n", ri.loadLabel(pm).toString());
@@ -222,7 +294,9 @@ jobs:
      @JavascriptInterface
      public boolean launch(String pkg) {
      try {
-     Intent i = getPackageManager().getLaunchIntentForPackage(pkg);
+     PackageManager pm = getPackageManager();
+     Intent i = isTvDevice() ? pm.getLeanbackLaunchIntentForPackage(pkg) : null;
+     if (i == null) i = pm.getLaunchIntentForPackage(pkg);
      if (i == null) return false;
      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
      startActivity(i);
@@ -258,6 +332,18 @@ jobs:
      startActivity(i);
      } catch (Exception ignored) {
      }
+     }
+     @JavascriptInterface
+     public boolean isTv() {
+     return isTvDevice();
+     }
+     @JavascriptInterface
+     public void showKeyboard() {
+     runOnUiThread(() -> {
+     web.requestFocus();
+     InputMethodManager im = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+     if (im != null) im.showSoftInput(web, InputMethodManager.SHOW_IMPLICIT);
+     });
      }
      @JavascriptInterface
      public void openHomeSettings() {
@@ -335,6 +421,7 @@ jobs:
      .btn:active,.btn:focus{border-color:var(--glow);outline:none}
      #toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#0e1d5a;border:1px solid var(--line);padding:10px 20px;border-radius:999px;opacity:0;transition:opacity .2s;pointer-events:none;font-size:15px;z-index:9}
      #toast.on{opacity:1}
+     .sb{display:block;width:min(520px,100%);margin:0 0 6px 6px;padding:12px 16px;border-radius:12px;border:1px solid var(--glow);background:#050d33;color:var(--text);font:17px system-ui,Roboto,sans-serif;-webkit-user-select:text;user-select:text}
      .tile,.poster,.ib{touch-action:manipulation;-webkit-touch-callout:none}
      .ic img,.pi img,.mini img,.ib img{pointer-events:none;-webkit-user-drag:none}
      .poster{flex:none;width:clamp(140px,14vw,190px);position:relative;outline:none}
@@ -361,6 +448,34 @@ jobs:
      .row2 .btn{margin:0;width:auto;flex:1}
      .danger{border-color:#c44}
      @media (max-width:900px){#clock{font-size:34px}.wx small,.wx i{display:none}.brand small{display:none}}
+     /* Modo TV (só com comando) */
+     body.tv .planet{display:none}
+     body.tv #app{grid-template-columns:200px minmax(0,1fr)}
+     body.tv header{padding:14px 26px 6px 20px;gap:10px}
+     body.tv .brand svg{width:38px;height:38px}
+     body.tv .brand b{font-size:21px;white-space:nowrap}
+     body.tv .brand small{display:none}
+     body.tv .hud{gap:12px}
+     body.tv .sep{height:36px}
+     body.tv #clock{font-size:32px}
+     body.tv #date{font-size:15px}
+     body.tv .wx b{font-size:22px}
+     body.tv .wx svg{width:36px;height:36px}
+     body.tv .wx small{display:none}
+     body.tv .wx i{display:block;font-size:12px}
+     body.tv .nv{font-size:15px;padding:8px 10px;gap:10px}
+     body.tv .nv>svg{width:22px;height:22px}
+     body.tv .sub .nv{font-size:14px;padding:5px 8px}
+     body.tv main{padding:4px 24px 40px 14px}
+     body.tv h2{font-size:20px;margin:10px 0 6px}
+     body.tv h2 svg{width:24px;height:24px}
+     body.tv .tile{width:88px}
+     body.tv .poster{width:120px}
+     body.tv .tile span{font-size:13px}
+     body.tv .tvf{outline:none}
+     body.tv .tile.tvf .ic,body.tv .poster.tvf .pi{transform:scale(1.08);box-shadow:0 0 0 3px #fff,0 0 24px var(--glow)}
+     body.tv .nv.tvf,body.tv .ib.tvf,body.tv .btn.tvf,body.tv .res.tvf,body.tv .sb.tvf,body.tv .card input.tvf,body.tv .card select.tvf{box-shadow:0 0 0 3px #fff,0 0 18px var(--glow)}
+     body.tv .ib.tvf{border-radius:10px}
      </style>
      </head>
      <body>
@@ -390,6 +505,8 @@ jobs:
      <div id="modal"><div class="card" id="mc"></div></div>
      <script>
      const A = window.Android;
+     const TV = !!(A && A.isTv && A.isTv());
+     if (TV) document.body.classList.add('tv');
      const $ = s => document.querySelector(s);
      const LS = {
      get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } },
@@ -407,6 +524,7 @@ jobs:
      gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/>',
      chev: '<path d="m6 9 6 6 6-6"/>',
      bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
+     search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
      wifi: '<path d="M2 9a15 15 0 0 1 20 0M5 12.5a10.5 10.5 0 0 1 14 0M8.5 16a5.5 5.5 0 0 1 7 0"/><circle cx="12" cy="19" r="1" fill="currentColor"/>'
      };
      const svg = (n, c) => `<svg class="${c || ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[n]}</svg>`;
@@ -483,7 +601,7 @@ jobs:
      d.onpointerup = cancel; d.onpointerleave = cancel;
      d.oncontextmenu = e => { e.preventDefault(); fire(); };
      d.ondragstart = e => e.preventDefault();
-     d.onclick = () => { if (fired) { fired = false; return; } onTap(); };
+     d.onclick = () => { if (fired && !TV) { fired = false; return; } fired = false; onTap(); };
      }
      function tile(o, showStar) {
      const d = document.createElement('div');
@@ -540,7 +658,7 @@ jobs:
      function playShow(s) {
      shows = [s].concat(shows.filter(x => x !== s)); saveShows();
      const d = D.stream.find(x => x.n === s.svc);
-     if (d) open(res(d)); else toast('Toca sem largar para escolher a app');
+     if (d) open(res(d)); else toast(TV ? 'Mantém o OK para escolher a app' : 'Toca sem largar para escolher a app');
      render();
      }
      function poster(s) {
@@ -554,7 +672,7 @@ jobs:
      if (s.pct) pi.insertAdjacentHTML('beforeend', '<div class="pg"><i style="width:' + s.pct + '%"></i></div>');
      d.appendChild(pi);
      const b = document.createElement('b'); b.textContent = s.t; d.appendChild(b);
-     const sm = document.createElement('small'); sm.textContent = [s.svc, showTxt(s)].filter(Boolean).join(' · ') || 'Toca sem largar para editar'; d.appendChild(sm);
+     const sm = document.createElement('small'); sm.textContent = [s.svc, showTxt(s)].filter(Boolean).join(' · ') || (TV ? 'Mantém o OK para editar' : 'Toca sem largar para editar'); d.appendChild(sm);
      longPress(d, () => editShow(s, false), () => playShow(s));
      d.onkeydown = e => { if (e.key === 'Enter') playShow(s); };
      return d;
@@ -644,7 +762,7 @@ jobs:
      const NAV = [
      { id: 'home', t: 'Início', i: 'home' },
      { id: 'stream', t: 'Streaming', i: 'monitor', sub: () => D.stream.map(res) },
-     { id: 'ia', t: 'IA', i: 'chip', sub: () => D.ai.map(res).concat([{ n: 'Outras IA', go: 'ia' }]) },
+     { id: 'ia', t: 'IA', i: 'chip', sub: () => D.ai.map(res) },
      { id: 'shortcuts', t: 'Atalhos', i: 'bolt' },
      { id: 'apps', t: 'Aplicações', i: 'grid' },
      { id: 'movies', t: 'Filmes e Séries', i: 'film' },
@@ -656,6 +774,8 @@ jobs:
      function go(id) { view = id; LS.set('view', id); $('#main').scrollTop = 0; render(); }
      function renderNav() {
      const n = $('#nav'); n.innerHTML = '';
+     const sbt = document.createElement('button'); sbt.className = 'nv' + (view === 'search' ? ' on' : '');
+     sbt.innerHTML = svg('search') + '<span>Pesquisar</span>'; sbt.onclick = () => go('search'); n.appendChild(sbt);
      NAV.forEach(it => {
      const w = document.createElement('div'); w.className = 'grp' + (openG[it.id] ? ' open' : '');
      const b = document.createElement('button'); b.className = 'nv' + (view === it.id ? ' on' : '');
@@ -691,11 +811,19 @@ jobs:
      m.append(sec('IA', 'chip'), row(AI));
      m.append(sec('As Minhas Apps', 'star'), row(FV, plus('Adicionar', () => go('apps'))));
      } else if (view === 'shortcuts') {
-     m.append(sec('Atalhos', 'bolt'), hint('Mantém o dedo numa app para ver as informações.'), grid(D.shortcuts.map(res)));
+     m.append(sec('Atalhos', 'bolt'), hint(TV ? 'Mantém o OK numa app para ver as informações.' : 'Mantém o dedo numa app para ver as informações.'), grid(D.shortcuts.map(res)));
      } else if (view === 'stream') { m.append(sec('Streaming', 'monitor'), grid(S));
      } else if (view === 'ia') { m.append(sec('IA', 'chip'), grid(AI));
      } else if (view === 'apps') {
-     m.append(sec('Aplicações', 'grid'), hint('Mantém o dedo numa app para ver as informações ou pôr nos Favoritos (estrela).'), grid(allApps, true));
+     m.append(sec('Aplicações', 'grid'), hint((TV ? 'Mantém o OK' : 'Mantém o dedo') + ' numa app para ver as informações ou pôr nos Favoritos (estrela).'), grid(allApps, true));
+     } else if (view === 'search') {
+     m.append(sec('Pesquisar', 'search'));
+     const inp = document.createElement('input'); inp.className = 'sb'; inp.type = 'search'; inp.placeholder = 'Escreve o nome da app…';
+     const box = document.createElement('div');
+     const nrm = x => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+     const draw = t => { const k = nrm(t.trim()); const l = k ? allApps.filter(a => nrm(a.n).includes(k)) : []; box.innerHTML = ''; box.append(k ? (l.length ? grid(l, true) : hint('Nenhuma app encontrada.')) : hint('Escreve parte do nome para encontrar a app.')); fillIcons(); };
+     inp.oninput = () => draw(inp.value);
+     m.append(inp, box); draw(''); setTimeout(() => inp.focus(), 60);
      } else if (view === 'movies') {
      m.append(sec('Filmes e Séries', 'film'), grid(S));
      m.append(btn('Onde ver um título', 'Abre o JustWatch no browser', () => open({ n: 'JustWatch', u: 'https://www.justwatch.com/pt' })));
@@ -703,16 +831,16 @@ jobs:
      const G = apps.filter(a => a.g).map(toObj);
      m.append(sec('Jogos', 'pad'), G.length ? grid(G) : hint('Não encontrei jogos instalados.'));
      } else if (view === 'favs') {
-     m.append(sec('Favoritos', 'star'), FV.length ? grid(FV, true) : hint('Ainda não tens favoritos. Em Aplicações, mantém o dedo numa app para a adicionar.'));
+     m.append(sec('Favoritos', 'star'), FV.length ? grid(FV, true) : hint('Ainda não tens favoritos. Em Aplicações, mantém o dedo (ou o OK) numa app para a adicionar.'));
      } else if (view === 'recent') {
      m.append(sec('Recentes', 'hist'), prow(shows, true));
      m.append(sec('Apps abertas recentemente', 'hist'), RC.length ? grid(RC) : hint('Ainda não abriste nenhuma app a partir do launcher.'));
      } else if (view === 'settings') {
      m.append(sec('Definições', 'gear'));
      m.append(btn('Definições do Android', 'Wi-Fi, ecrã, som, aplicações…', () => A ? A.openSettings() : toast('Só disponível no tablet')));
-     m.append(btn('Launcher predefinido', 'Escolher qual o ecrã inicial do tablet', () => A ? A.openHomeSettings() : toast('Só disponível no tablet')));
+     if (!TV) m.append(btn('Launcher predefinido', 'Escolher qual o ecrã inicial do tablet', () => A ? A.openHomeSettings() : toast('Só disponível no tablet')));
      m.append(btn('Chave TMDB', tkey() ? 'Guardada. Toca para alterar' : 'Necessária para as capas das séries', tmdbKeyModal));
-     m.append(hint('Versão 5 do launcher (menu ao manter o dedo corrigido)'));
+     m.append(hint('Versão 8 do launcher (tablet e TV)'));
      m.append(btn('Repor favoritos', 'Volta à seleção inicial de apps', () => { favs = D.fav.map(find).filter(Boolean).map(a => a.p); LS.set('favs', favs); toast('Favoritos repostos'); render(); }));
      }
      renderNav(); fillIcons(); m.scrollTop = st;
@@ -776,6 +904,100 @@ jobs:
      tick(); setInterval(tick, 1000);
      wx(); setInterval(wx, 15 * 60 * 1000);
      loadApps();
+     // Navegação com o comando da TV
+     if (TV) (function () {
+     const SEL = '.tile,.poster,.nv,.ib,.btn,.res,input,select';
+     let cur = null, last = { z: 'main', i: 0 }, lastMain = 0, before = null, wasModal = false;
+     const isModal = () => $('#modal').classList.contains('on');
+     const vis = e => !e.hidden && e.getClientRects().length > 0;
+     const ZR = { nav: '#nav', main: '#main', head: 'header', modal: '#mc' };
+     const items = z => [...$(ZR[z]).querySelectorAll(SEL)].filter(vis);
+     const zoneOf = e => e.closest('#mc') ? 'modal' : e.closest('#nav') ? 'nav' : e.closest('header') ? 'head' : 'main';
+     function focusEl(e) {
+     if (!e) return false;
+     if (cur && cur !== e) { cur.classList.remove('tvf'); if (cur.blur) cur.blur(); }
+     cur = e;
+     e.classList.add('tvf');
+     if (!e.matches('input')) { if (!e.matches('button,select')) e.tabIndex = 0; e.focus({ preventScroll: true }); }
+     const z = zoneOf(e);
+     last = { z: z, i: items(z).indexOf(e) };
+     if (z === 'main') lastMain = last.i;
+     e.scrollIntoView({ block: z === 'main' ? 'center' : 'nearest', inline: 'nearest' });
+     document.documentElement.scrollTop = 0; document.body.scrollTop = 0; $('#app').scrollTop = 0;
+     return true;
+     }
+     const focusAt = (z, i) => { const l = items(z); return l.length ? focusEl(l[Math.max(0, Math.min(i, l.length - 1))]) : false; };
+     const navOn = () => focusEl($('#nav .nv.on') || items('nav')[0]);
+     function ensure() {
+     const m = isModal();
+     if (m !== wasModal) {
+     wasModal = m;
+     if (m) { before = last; if (focusAt('modal', 0)) return; }
+     else if (before) { const b = before; before = null; if (focusAt(b.z, b.i)) return; }
+     }
+     if (cur && cur.isConnected && vis(cur) && (zoneOf(cur) === 'modal') === m) return;
+     if (m) { focusAt('modal', last.z === 'modal' ? last.i : 0); return; }
+     if (!focusAt(last.z === 'modal' ? 'main' : last.z, last.i)) navOn();
+     }
+     const mid = r => r.left + r.width / 2;
+     // Próximo elemento na mesma zona, na direção pedida
+     function near(z, dir) {
+     const c = cur.getBoundingClientRect();
+     const cy = c.top + c.height / 2;
+     const l = items(z).filter(e => e !== cur).map(e => ({ e: e, r: e.getBoundingClientRect() }));
+     if (dir === 'left' || dir === 'right') {
+     const s = l.filter(o => o.r.top < cy && o.r.bottom > cy && (dir === 'left' ? mid(o.r) < mid(c) : mid(o.r) > mid(c)));
+     s.sort((a, b) => Math.abs(mid(a.r) - mid(c)) - Math.abs(mid(b.r) - mid(c)));
+     return s.length ? s[0].e : null;
+     }
+     const s = l.filter(o => dir === 'up' ? o.r.bottom <= c.top + 6 : o.r.top >= c.bottom - 6);
+     if (!s.length) return null;
+     const d = o => dir === 'up' ? c.top - o.r.bottom : o.r.top - c.bottom;
+     const best = Math.min(...s.map(d));
+     const rowl = s.filter(o => d(o) <= best + 30);
+     rowl.sort((a, b) => Math.abs(mid(a.r) - mid(c)) - Math.abs(mid(b.r) - mid(c)));
+     return rowl[0].e;
+     }
+     function move(dir) {
+     const z = zoneOf(cur);
+     if (cur.matches('input[type=number]') && (dir === 'left' || dir === 'right')) {
+     const v = (+cur.value || 0) + (dir === 'right' ? 1 : -1) * (cur.max === '100' ? 5 : 1);
+     cur.value = Math.max(0, cur.max ? Math.min(+cur.max, v) : v);
+     return;
+     }
+     const n = near(z, dir);
+     if (n) { focusEl(n); return; }
+     if (z === 'nav') {
+     if (dir === 'right') { if (!focusAt('main', lastMain)) focusAt('head', 0); }
+     else if (dir === 'up') focusAt('head', 0);
+     } else if (z === 'main') {
+     if (dir === 'left') navOn();
+     else if (dir === 'up') { $('#main').scrollTop = 0; focusAt('head', 0); }
+     } else if (z === 'head') {
+     if (dir === 'down') { if (!focusAt('main', 0)) navOn(); }
+     else if (dir === 'left') navOn();
+     }
+     }
+     function ok() {
+     if (cur.matches('select')) { cur.selectedIndex = (cur.selectedIndex + 1) % cur.options.length; return; }
+     if (cur.matches('input')) { cur.blur(); cur.focus(); A.showKeyboard(); return; }
+     cur.click();
+     }
+     window.tvKey = k => {
+     ensure();
+     if (!cur) return;
+     if (k === 'ok') ok();
+     else if (k === 'long') cur.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+     else move(k);
+     setTimeout(ensure, 30);
+     };
+     const home = window.goHome;
+     window.goHome = () => { closeModal(); home(); lastMain = 0; setTimeout(() => focusAt('main', 0), 30); };
+     let t;
+     new MutationObserver(() => { clearTimeout(t); t = setTimeout(ensure, 40); })
+     .observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'hidden'] });
+     setTimeout(() => focusAt('main', 0), 150);
+     })();
      </script>
      </body>
      </html>
