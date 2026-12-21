@@ -1029,11 +1029,11 @@ jobs:
      const IT = {}; let itSeq = 0;
      function itunes(media, q) {
      return new Promise(resolve => {
-     if (!A || !A.buscarRss) return resolve([]);
+     if (!A || !A.buscarRss) return resolve(null);
      const id = 'it' + (++itSeq);
-     IT[id] = xml => { try { resolve((JSON.parse(xml).results) || []); } catch (e) { resolve([]); } };
+     IT[id] = xml => { try { resolve((JSON.parse(xml).results) || []); } catch (e) { resolve(null); } };
      A.buscarRss(id, 'https://itunes.apple.com/search?country=pt&limit=8&media=' + media + '&term=' + encodeURIComponent(q));
-     setTimeout(() => { if (IT[id]) { delete IT[id]; resolve([]); } }, 12000);
+     setTimeout(() => { if (IT[id]) { delete IT[id]; resolve(null); } }, 12000);
      });
      }
      function tmdb(p) {
@@ -1089,12 +1089,17 @@ jobs:
      async function searchShows(q, out) {
      if (q.length < 2) { out.innerHTML = ''; return; }
      out.innerHTML = '<p class="hint">A procurar…</p>';
-     const [filmes, series] = await Promise.all([itunes('movie', q), itunes('tvShow', q)]);
+     const [filmes0, series0] = await Promise.all([itunes('movie', q), itunes('tvShow', q)]);
+     const filmes = filmes0 || [], series = series0 || [];
      const itens = [];
      series.forEach(x => { const t = (x.collectionName || x.trackName || '').replace(/,\s*(Season|Temporada).*$/i, ''); if (t) itens.push({ t, tv: true, yr: (x.releaseDate || '').slice(0, 4), img: x.artworkUrl100 || x.artworkUrl60 || '' }); });
      filmes.forEach(x => { const t = x.trackName || x.collectionName || ''; if (t) itens.push({ t, tv: false, yr: (x.releaseDate || '').slice(0, 4), img: x.artworkUrl100 || x.artworkUrl60 || '' }); });
      out.innerHTML = '';
-     if (!itens.length) { out.innerHTML = '<p class="hint">Sem resultados.</p>'; return; }
+     if (!itens.length) {
+     out.innerHTML = '<p class="hint">' + (filmes0 === null && series0 === null ? 'Não consegui falar com a Apple. Confirma a ligação do tablet.' : 'Sem resultados para "' + q + '".') + '</p>';
+     out.appendChild(mbtn('Adicionar "' + q + '" sem capa', () => editShow({ t: q, img: '', s: 0, e: 0, pct: 0, svc: '' }, true)));
+     return;
+     }
      itens.slice(0, 10).forEach(x => {
      const img = x.img ? x.img.replace('100x100bb', '300x300bb') : '';
      const el = document.createElement('div'); el.className = 'res';
