@@ -64,6 +64,14 @@ public class MainActivity extends Activity {
     private static final int FILTER_GAMES = 2;
     private static final int FILTER_APPS = 3;
 
+    private static final String[] GAME_WORDS = {
+            "game", "jogo", "celestial", "angel", "league", "chaos", "clash", "puzzle"
+    };
+    private static final String[] VIDEO_WORDS = {
+            "netflix", "disney", "prime", "video", "skyshow", "youtube", "plex",
+            "kodi", "tv", "filme", "serie", "movie", "stream"
+    };
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final List<AppEntry> allApps = new ArrayList<>();
     private final List<TextView> navItems = new ArrayList<>();
@@ -84,13 +92,13 @@ public class MainActivity extends Activity {
         final String pkg;
         final String label;
         final Drawable icon;
-        final int category;
+        final int kind;
 
-        AppEntry(String pkg, String label, Drawable icon, int category) {
+        AppEntry(String pkg, String label, Drawable icon, int kind) {
             this.pkg = pkg;
             this.label = label;
             this.icon = icon;
-            this.category = category;
+            this.kind = kind;
         }
     }
 
@@ -331,11 +339,32 @@ public class MainActivity extends Activity {
             if (getPackageName().equals(pkg)) {
                 continue;
             }
-            allApps.add(new AppEntry(pkg, ri.loadLabel(pm).toString(), ri.loadIcon(pm),
-                    ri.activityInfo.applicationInfo.category));
+            String label = ri.loadLabel(pm).toString();
+            int category = ri.activityInfo.applicationInfo.category;
+            allApps.add(new AppEntry(pkg, label, ri.loadIcon(pm), kindOf(category, pkg, label)));
         }
         Collections.sort(allApps, (a, b) -> a.label.compareToIgnoreCase(b.label));
         showApps();
+    }
+
+    private static int kindOf(int category, String pkg, String label) {
+        String s = (pkg + " " + label).toLowerCase(Locale.ROOT);
+        if (category == ApplicationInfo.CATEGORY_GAME || containsAny(s, GAME_WORDS)) {
+            return FILTER_GAMES;
+        }
+        if (category == ApplicationInfo.CATEGORY_VIDEO || containsAny(s, VIDEO_WORDS)) {
+            return FILTER_VIDEO;
+        }
+        return FILTER_APPS;
+    }
+
+    private static boolean containsAny(String s, String[] words) {
+        for (String w : words) {
+            if (s.contains(w)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void showApps() {
@@ -372,11 +401,11 @@ public class MainActivity extends Activity {
     private boolean matches(AppEntry a) {
         switch (filter) {
             case FILTER_VIDEO:
-                return a.category == ApplicationInfo.CATEGORY_VIDEO;
+                return a.kind == FILTER_VIDEO;
             case FILTER_GAMES:
-                return a.category == ApplicationInfo.CATEGORY_GAME;
+                return a.kind == FILTER_GAMES;
             case FILTER_APPS:
-                return a.category != ApplicationInfo.CATEGORY_GAME;
+                return a.kind == FILTER_APPS;
             default:
                 return true;
         }
@@ -483,156 +512,3 @@ public class MainActivity extends Activity {
                 JSONObject daily = root.getJSONObject("daily");
                 final double max = daily.getJSONArray("temperature_2m_max").getDouble(0);
                 final double min = daily.getJSONArray("temperature_2m_min").getDouble(0);
-
-                handler.post(() -> {
-                    tempView.setText(Math.round(current) + "°C");
-                    minMaxView.setText("Castro Marim · mín " + Math.round(min)
-                            + "° · máx " + Math.round(max) + "°");
-                });
-            } catch (Exception e) {
-                handler.post(() -> minMaxView.setText("Castro Marim · sem ligação"));
-            }
-        }).start();
-    }
-
-    // ---------- Helpers ----------
-
-    private LinearLayout newRow() {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        return row;
-    }
-
-    private LinearLayout.LayoutParams fullWidth() {
-        return new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-    }
-
-    private LinearLayout.LayoutParams tileParams() {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, px(92), 1f);
-        lp.setMargins(px(6), px(6), px(6), px(6));
-        return lp;
-    }
-
-    private View space(int heightDp) {
-        View v = new View(this);
-        v.setMinimumHeight(px(heightDp));
-        return v;
-    }
-
-    private TextView text(String value, float sp, boolean bold, int color) {
-        TextView t = new TextView(this);
-        t.setText(value);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        t.setTextColor(color);
-        t.setTypeface(null, bold ? Typeface.BOLD : Typeface.NORMAL);
-        return t;
-    }
-
-    private GradientDrawable solid(int color, float radiusDp) {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(color);
-        g.setCornerRadius(fpx(radiusDp));
-        return g;
-    }
-
-    private void toast(String s) {
-        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
-    }
-
-    private int px(float dpValue) {
-        return Math.round(dpValue * density);
-    }
-
-    private float fpx(float dpValue) {
-        return dpValue * density;
-    }
-
-    private static int white(float alpha) {
-        return Color.argb(Math.round(255 * Math.min(1f, Math.max(0f, alpha))), 255, 255, 255);
-    }
-
-    // Fundo: céu e mar em gradiente, com dois brilhos.
-    private static class SkyDrawable extends Drawable {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-        @Override
-        public void draw(Canvas c) {
-            Rect b = getBounds();
-            float w = b.width();
-            float h = b.height();
-            paint.setShader(new LinearGradient(0, 0, 0, h,
-                    new int[]{0xFF22336A, 0xFF5C5FA0, 0xFFD98E88, 0xFFF2B585, 0xFF2C5C78, 0xFF16324A},
-                    new float[]{0f, 0.34f, 0.58f, 0.63f, 0.64f, 1f}, Shader.TileMode.CLAMP));
-            c.drawRect(b, paint);
-            paint.setShader(new RadialGradient(w * 0.12f, h * 0.18f, w * 0.4f,
-                    0x73788CDC, 0x00788CDC, Shader.TileMode.CLAMP));
-            c.drawRect(b, paint);
-            paint.setShader(new RadialGradient(w * 0.8f, h * 0.58f, w * 0.24f,
-                    0xE6FFCE8C, 0x00FFCE8C, Shader.TileMode.CLAMP));
-            c.drawRect(b, paint);
-        }
-
-        @Override public void setAlpha(int alpha) { }
-        @Override public void setColorFilter(ColorFilter cf) { }
-        @Override public int getOpacity() { return PixelFormat.OPAQUE; }
-    }
-
-    // Vidro: película branca translúcida, brilhos nos cantos e borda clara.
-    private class GlassDrawable extends Drawable {
-        private final float radius, tl, br, tr, fill;
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path path = new Path();
-        private final RectF rect = new RectF();
-        private final RectF stroke = new RectF();
-
-        GlassDrawable(float radiusDp, float tlDp, float brDp, float trDp, float fillAlpha) {
-            this.radius = radiusDp;
-            this.tl = tlDp;
-            this.br = brDp;
-            this.tr = trDp;
-            this.fill = fillAlpha;
-        }
-
-        @Override
-        public void draw(Canvas c) {
-            rect.set(getBounds());
-            float r = fpx(radius);
-            path.reset();
-            path.addRoundRect(rect, r, r, Path.Direction.CW);
-
-            c.save();
-            c.clipPath(path);
-
-            paint.setStyle(Paint.Style.FILL);
-            paint.setShader(new LinearGradient(rect.left, rect.top, rect.right, rect.bottom,
-                    new int[]{white(fill + 0.06f), white(0f), white(fill * 0.5f)},
-                    new float[]{0f, 0.6f, 1f}, Shader.TileMode.CLAMP));
-            c.drawRect(rect, paint);
-
-            paint.setShader(new RadialGradient(rect.left, rect.top, fpx(tl),
-                    white(0.9f), white(0f), Shader.TileMode.CLAMP));
-            c.drawRect(rect, paint);
-            paint.setShader(new RadialGradient(rect.right, rect.bottom, fpx(br),
-                    white(0.7f), white(0f), Shader.TileMode.CLAMP));
-            c.drawRect(rect, paint);
-            paint.setShader(new RadialGradient(rect.right, rect.top, fpx(tr),
-                    white(0.4f), white(0f), Shader.TileMode.CLAMP));
-            c.drawRect(rect, paint);
-
-            c.restore();
-
-            paint.setShader(null);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(fpx(1));
-            paint.setColor(white(0.6f));
-            stroke.set(rect);
-            stroke.inset(fpx(0.5f), fpx(0.5f));
-            c.drawRoundRect(stroke, r, r, paint);
-        }
-
-        @Override public void setAlpha(int alpha) { }
-        @Override public void setColorFilter(ColorFilter cf) { }
-        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
-    }
-}
