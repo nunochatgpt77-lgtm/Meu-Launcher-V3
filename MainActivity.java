@@ -59,7 +59,7 @@ public class MainActivity extends Activity {
 
     private static final String[] NAV_LABELS = {"Início", "Filmes e Séries", "Jogos", "Aplicações"};
     private static final String[] GAME_WORDS = {"game", "jogo", "celestial", "angel", "league", "chaos", "clash", "puzzle"};
-    private static final String[] VIDEO_WORDS = {"netflix", "disney", "prime", "video", "skyshow", "youtube", "plex", "kodi", "tv", "filme", "serie", "movie", "stream"};
+    private static final String[] VIDEO_WORDS = {"netflix", "disneyplus", "disney+", "primevideo", "prime video", "avod", "skyshow", "youtube", "plex", "kodi", "globoplay", "crunchyroll", "mubi", "rakuten", "tubi", "hbomax", "hbo max"};
 
     private static final class AppEntry {
         final String pkg;
@@ -161,7 +161,7 @@ public class MainActivity extends Activity {
         if (category == ApplicationInfo.CATEGORY_GAME || containsAny(s, GAME_WORDS)) {
             return FILTER_GAMES;
         }
-        if (category == ApplicationInfo.CATEGORY_VIDEO || containsAny(s, VIDEO_WORDS)) {
+        if (containsAny(s, VIDEO_WORDS)) {
             return FILTER_VIDEO;
         }
         return FILTER_APPS;
@@ -536,4 +536,78 @@ public class MainActivity extends Activity {
         }
 
         @Override
-        
+        public void setColorFilter(ColorFilter cf) {
+            p.setColorFilter(cf);
+        }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
+    }
+
+    private static final class GlassDrawable extends Drawable {
+        private final float radius;
+        private final float stroke;
+        private final boolean selected;
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        GlassDrawable(float radius, float stroke, boolean selected) {
+            this.radius = radius;
+            this.stroke = stroke;
+            this.selected = selected;
+        }
+
+        @Override
+        public void draw(Canvas c) {
+            RectF r = new RectF(getBounds());
+            if (r.width() <= 0 || r.height() <= 0) {
+                return;
+            }
+            r.inset(stroke / 2f, stroke / 2f);
+            float rad = Math.min(radius, Math.min(r.width(), r.height()) / 2f);
+
+            // Preenchimento 100% transparente (sem fundo)
+
+            // Reflexos nos cantos
+            Path clip = new Path();
+            clip.addRoundRect(r, rad, rad, Path.Direction.CW);
+            int save = c.save();
+            c.clipPath(clip);
+            p.setStyle(Paint.Style.FILL);
+            float g = Math.min(r.width(), r.height()) * 0.7f;
+            drawGlint(c, r.left, r.top, g);
+            drawGlint(c, r.right, r.top, g);
+            drawGlint(c, r.left, r.bottom, g);
+            drawGlint(c, r.right, r.bottom, g);
+            c.restoreToCount(save);
+
+            // Contorno brilhante
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(stroke);
+            p.setColor(selected ? 0xCCFFFFFF : 0x66FFFFFF);
+            c.drawRoundRect(r, rad, rad, p);
+        }
+
+        private void drawGlint(Canvas c, float x, float y, float g) {
+            p.setShader(new RadialGradient(x, y, g, new int[]{0xFFFFFFFF, 0x00FFFFFF}, null, Shader.TileMode.CLAMP));
+            c.drawCircle(x, y, g, p);
+            p.setShader(null);
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+            p.setAlpha(alpha);
+        }
+
+        @Override
+        public void setColorFilter(ColorFilter cf) {
+            p.setColorFilter(cf);
+        }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
+    }
+}
