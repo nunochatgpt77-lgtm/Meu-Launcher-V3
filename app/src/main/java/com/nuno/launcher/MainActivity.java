@@ -59,7 +59,15 @@ public class MainActivity extends Activity {
             + "&current=temperature_2m&daily=temperature_2m_max,temperature_2m_min"
             + "&timezone=Europe%2FLisbon";
 
+    private static final int FILTER_ALL = 0;
+    private static final int FILTER_VIDEO = 1;
+    private static final int FILTER_GAMES = 2;
+    private static final int FILTER_APPS = 3;
+
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final List<AppEntry> allApps = new ArrayList<>();
+    private final List<TextView> navItems = new ArrayList<>();
+    private int filter = FILTER_ALL;
     private float density;
     private TextView clockView, dateView, tempView, minMaxView;
     private LinearLayout appList, recentRow;
@@ -71,6 +79,20 @@ public class MainActivity extends Activity {
             handler.postDelayed(this, 1000);
         }
     };
+
+    private static class AppEntry {
+        final String pkg;
+        final String label;
+        final Drawable icon;
+        final int category;
+
+        AppEntry(String pkg, String label, Drawable icon, int category) {
+            this.pkg = pkg;
+            this.label = label;
+            this.icon = icon;
+            this.category = category;
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -132,10 +154,10 @@ public class MainActivity extends Activity {
 
         side.addView(space(20));
 
-        side.addView(navItem("Início", true, v -> { }));
-        side.addView(navItem("Filmes e Séries", false, v -> toast("Em breve")));
-        side.addView(navItem("Jogos", false, v -> toast("Em breve")));
-        side.addView(navItem("Aplicações", false, v -> toast("Em breve")));
+        side.addView(navFilter("Início", FILTER_ALL));
+        side.addView(navFilter("Filmes e Séries", FILTER_VIDEO));
+        side.addView(navFilter("Jogos", FILTER_GAMES));
+        side.addView(navFilter("Aplicações", FILTER_APPS));
         side.addView(navItem("Launcher", false, v -> openLauncherPicker()));
         side.addView(navItem("Definições", false,
                 v -> startActivity(new Intent(Settings.ACTION_SETTINGS))));
@@ -149,6 +171,24 @@ public class MainActivity extends Activity {
         scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(side);
         return scroll;
+    }
+
+    private TextView navFilter(String label, int f) {
+        TextView t = navItem(label, f == filter, v -> setFilter(f));
+        t.setTag(f);
+        navItems.add(t);
+        return t;
+    }
+
+    private void setFilter(int f) {
+        filter = f;
+        for (TextView t : navItems) {
+            boolean on = ((Integer) t.getTag()) == f;
+            t.setTextColor(on ? ACCENT : SUB);
+            t.setTypeface(null, on ? Typeface.BOLD : Typeface.NORMAL);
+            t.setBackground(on ? new GlassDrawable(14, 34, 30, 20, 0.10f) : null);
+        }
+        showApps();
     }
 
     private TextView navItem(String label, boolean active, View.OnClickListener listener) {
@@ -285,30 +325,60 @@ public class MainActivity extends Activity {
         launcherIntent.addCategory(Intent.CATEGORY_LAUNCHER);
         List<ResolveInfo> found = pm.queryIntentActivities(launcherIntent, 0);
 
-        List<ResolveInfo> apps = new ArrayList<>();
+        allApps.clear();
         for (ResolveInfo ri : found) {
-            if (!getPackageName().equals(ri.activityInfo.packageName)) {
-                apps.add(ri);
+            String pkg = ri.activityInfo.packageName;
+            if (getPackageName().equals(pkg)) {
+                continue;
+            }
+            allApps.add(new AppEntry(pkg, ri.loadLabel(pm).toString(), ri.loadIcon(pm),
+                    ri.activityInfo.applicationInfo.category));
+        }
+        Collections.sort(allApps, (a, b) -> a.label.compareToIgnoreCase(b.label));
+        showApps();
+    }
+
+    private void showApps() {
+        appList.removeAllViews();
+
+        List<AppEntry> shown = new ArrayList<>();
+        for (AppEntry a : allApps) {
+            if (matches(a)) {
+                shown.add(a);
             }
         }
-        Collections.sort(apps, (a, b) ->
-                a.loadLabel(pm).toString().compareToIgnoreCase(b.loadLabel(pm).toString()));
 
-        appList.removeAllViews();
+        if (shown.isEmpty()) {
+            appList.addView(text("Nenhuma app nesta categoria.", 15, false, SUB));
+            return;
+        }
+
         LinearLayout row = null;
-        for (int i = 0; i < apps.size(); i++) {
+        for (int i = 0; i < shown.size(); i++) {
             if (i % 5 == 0) {
                 row = newRow();
                 appList.addView(row, fullWidth());
             }
-            ResolveInfo ri = apps.get(i);
-            row.addView(appTile(ri.loadIcon(pm), ri.loadLabel(pm).toString(),
-                    ri.activityInfo.packageName), tileParams());
+            AppEntry a = shown.get(i);
+            row.addView(appTile(a.icon, a.label, a.pkg), tileParams());
         }
         if (row != null) {
             while (row.getChildCount() < 5) {
                 row.addView(new View(this), tileParams());
             }
+        }
+    }
+
+    private boolean matches(AppEntry a) {
+        switch (filter) {
+            case FILTER_VIDEO:
+                return a.category == ApplicationInfo.CATEGORY_VIDEO;
+            case FILTER_GAMES:
+                return a.category == ApplicationInfo.CATEGORY_GAME;
+            case FILTER_APPS:
+                return a.category != ApplicationInfo.CATEGORY_GAME;
+            default:
+                return true;
         }
     }
 
