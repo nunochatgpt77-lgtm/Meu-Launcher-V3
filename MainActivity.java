@@ -28,6 +28,7 @@ import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -84,8 +85,7 @@ public class MainActivity extends Activity {
     private TextView clockView;
     private TextView dateView;
     private TextView weatherView;
-    private LinearLayout recentRow;
-    private LinearLayout grid;
+    private LinearLayout content;
     private SharedPreferences prefs;
 
     private final Runnable ticker = new Runnable() {
@@ -104,14 +104,13 @@ public class MainActivity extends Activity {
         loadApps();
         setContentView(buildUi());
         setFilter(FILTER_ALL);
-        refreshRecent();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         handler.post(ticker);
-        refreshRecent();
+        rebuildContent();
         fetchWeather();
     }
 
@@ -183,6 +182,30 @@ public class MainActivity extends Activity {
             }
         }
         return null;
+    }
+
+    private List<AppEntry> appsOf(int kind) {
+        List<AppEntry> out = new ArrayList<>();
+        for (AppEntry a : apps) {
+            if (a.kind == kind) {
+                out.add(a);
+            }
+        }
+        return out;
+    }
+
+    private List<AppEntry> recentApps() {
+        List<AppEntry> out = new ArrayList<>();
+        for (String pkg : prefs.getString("recent", "").split(",")) {
+            if (pkg.isEmpty() || out.size() == 8) {
+                continue;
+            }
+            AppEntry a = findApp(pkg);
+            if (a != null) {
+                out.add(a);
+            }
+        }
+        return out;
     }
 
     private void openApp(AppEntry a) {
@@ -292,7 +315,7 @@ public class MainActivity extends Activity {
             t.setTextColor(on ? 0xFFFFFFFF : 0xDDFFFFFF);
             t.setTypeface(null, on ? Typeface.BOLD : Typeface.NORMAL);
         }
-        rebuildGrid();
+        rebuildContent();
     }
 
     private View buildMain() {
@@ -304,18 +327,18 @@ public class MainActivity extends Activity {
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setBackground(new GlassDrawable(dp(28), dp(1.2f), false));
-        header.setPadding(dp(24), dp(20), dp(24), dp(20));
+        header.setPadding(dp(24), dp(18), dp(24), dp(18));
 
         LinearLayout left = new LinearLayout(this);
         left.setOrientation(LinearLayout.VERTICAL);
-        left.addView(text("Meu Launcher", 30, true, 0xFFFFFFFF));
+        left.addView(text("Meu Launcher", 28, true, 0xFFFFFFFF));
         left.addView(text("Bem-vindo de volta, Nuno", 15, false, 0xBBEAF2FF));
         header.addView(left, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         LinearLayout right = new LinearLayout(this);
         right.setOrientation(LinearLayout.VERTICAL);
         right.setGravity(Gravity.END);
-        clockView = text("--:--", 40, true, 0xFFFFFFFF);
+        clockView = text("--:--", 38, true, 0xFFFFFFFF);
         dateView = text("", 14, false, 0xBBEAF2FF);
         weatherView = text("Castro Marim · a carregar…", 14, false, 0xBBEAF2FF);
         right.addView(clockView);
@@ -325,18 +348,12 @@ public class MainActivity extends Activity {
 
         main.addView(header, blockParams(dp(18)));
 
-        // Continuar a ver
-        main.addView(text("Continuar a ver", 15, true, 0xDDFFFFFF), blockParams(dp(10)));
-        recentRow = new LinearLayout(this);
-        recentRow.setOrientation(LinearLayout.HORIZONTAL);
-        main.addView(recentRow, blockParams(dp(18)));
-
-        // Grelha de apps
-        grid = new LinearLayout(this);
-        grid.setOrientation(LinearLayout.VERTICAL);
-        ScrollView gridScroll = new ScrollView(this);
-        gridScroll.addView(grid);
-        main.addView(gridScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        // Conteúdo (muda com o separador)
+        ScrollView scroll = new ScrollView(this);
+        content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(content);
+        main.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         // Rodapé
         LinearLayout footer = new LinearLayout(this);
@@ -367,82 +384,88 @@ public class MainActivity extends Activity {
         return main;
     }
 
-    private void rebuildGrid() {
-        grid.removeAllViews();
-        List<AppEntry> shown = new ArrayList<>();
-        for (AppEntry a : apps) {
-            if (filter == FILTER_ALL || a.kind == filter) {
-                shown.add(a);
-            }
-        }
-        if (shown.isEmpty()) {
-            grid.addView(text("Nenhuma app nesta categoria.", 15, false, 0xBBEAF2FF), blockParams(0));
+    private void rebuildContent() {
+        if (content == null) {
             return;
         }
-        for (int i = 0; i < shown.size(); i += 5) {
+        content.removeAllViews();
+        if (filter == FILTER_ALL) {
+            addRow("Continuar a ver", recentApps(), "Abre uma app e ela aparece aqui.");
+            addRow(NAV_LABELS[FILTER_VIDEO], appsOf(FILTER_VIDEO), "Sem apps de streaming instaladas.");
+            addRow(NAV_LABELS[FILTER_GAMES], appsOf(FILTER_GAMES), "Sem jogos instalados.");
+            addRow(NAV_LABELS[FILTER_APPS], appsOf(FILTER_APPS), "Sem outras apps.");
+            return;
+        }
+
+        content.addView(sectionTitle(NAV_LABELS[filter]), blockParams(dp(12)));
+        List<AppEntry> list = appsOf(filter);
+        if (list.isEmpty()) {
+            content.addView(text("Sem apps nesta categoria.", 15, false, 0xBBEAF2FF), blockParams(0));
+            return;
+        }
+        for (int i = 0; i < list.size(); i += 4) {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
-            for (int j = 0; j < 5; j++) {
+            for (int j = 0; j < 4; j++) {
                 int idx = i + j;
-                if (idx < shown.size()) {
-                    row.addView(tile(shown.get(idx)), tileParams());
+                if (idx < list.size()) {
+                    row.addView(card(list.get(idx)), gridParams());
                 } else {
-                    row.addView(new View(this), tileParams());
+                    row.addView(new View(this), gridParams());
                 }
             }
-            grid.addView(row, blockParams(0));
+            content.addView(row, blockParams(0));
         }
     }
 
-    private void refreshRecent() {
-        recentRow.removeAllViews();
-        int shown = 0;
-        for (String pkg : prefs.getString("recent", "").split(",")) {
-            if (pkg.isEmpty() || shown == 4) {
-                continue;
-            }
-            AppEntry a = findApp(pkg);
-            if (a == null) {
-                continue;
-            }
-            recentRow.addView(tile(a), tileParams());
-            shown++;
-        }
-        if (shown == 0) {
-            recentRow.addView(text("Abre uma app e ela aparece aqui.", 14, false, 0xBBEAF2FF),
-                    new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+    private void addRow(String title, List<AppEntry> list, String emptyMessage) {
+        content.addView(sectionTitle(title), blockParams(dp(8)));
+        if (list.isEmpty()) {
+            content.addView(text(emptyMessage, 14, false, 0xBBEAF2FF), blockParams(dp(22)));
             return;
         }
-        for (; shown < 4; shown++) {
-            recentRow.addView(new View(this), tileParams());
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        for (AppEntry a : list) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(170), dp(130));
+            lp.setMargins(0, 0, dp(12), dp(4));
+            row.addView(card(a), lp);
         }
+        hs.addView(row);
+        content.addView(hs, blockParams(dp(22)));
     }
 
-    private View tile(AppEntry a) {
+    private TextView sectionTitle(String title) {
+        return text(title, 18, true, 0xFFFFFFFF);
+    }
+
+    private View card(AppEntry a) {
         LinearLayout t = new LinearLayout(this);
         t.setOrientation(LinearLayout.VERTICAL);
         t.setGravity(Gravity.CENTER);
-        t.setPadding(dp(8), dp(8), dp(8), dp(8));
-        t.setBackground(new GlassDrawable(dp(22), dp(1.2f), false));
+        t.setPadding(dp(10), dp(10), dp(10), dp(10));
+        t.setBackground(new GlassDrawable(dp(24), dp(1.2f), false));
 
         ImageView icon = new ImageView(this);
         icon.setImageDrawable(a.icon);
-        t.addView(icon, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        t.addView(icon, new LinearLayout.LayoutParams(dp(56), dp(56)));
 
-        TextView label = text(a.label, 12, false, 0xFFEAF2FF);
+        TextView label = text(a.label, 14, false, 0xFFEAF2FF);
         label.setGravity(Gravity.CENTER);
         label.setMaxLines(1);
         label.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(6);
+        lp.topMargin = dp(8);
         t.addView(label, lp);
 
         t.setOnClickListener(v -> openApp(a));
         return t;
     }
 
-    private LinearLayout.LayoutParams tileParams() {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(96), 1f);
+    private LinearLayout.LayoutParams gridParams() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(130), 1f);
         lp.setMargins(dp(6), dp(6), dp(6), dp(6));
         return lp;
     }
@@ -465,6 +488,9 @@ public class MainActivity extends Activity {
     // ---------- Relógio e meteorologia ----------
 
     private void updateClock() {
+        if (clockView == null) {
+            return;
+        }
         Locale pt = new Locale("pt", "PT");
         Date now = new Date();
         clockView.setText(new SimpleDateFormat("HH:mm", Locale.getDefault()).format(now));
@@ -500,7 +526,11 @@ public class MainActivity extends Activity {
                 msg = "Castro Marim · sem ligação";
             }
             final String result = msg;
-            runOnUiThread(() -> weatherView.setText(result));
+            runOnUiThread(() -> {
+                if (weatherView != null) {
+                    weatherView.setText(result);
+                }
+            });
         }).start();
     }
 
